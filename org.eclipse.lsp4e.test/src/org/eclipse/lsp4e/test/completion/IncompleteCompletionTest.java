@@ -21,17 +21,29 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.filesystem.EFS;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
+import org.eclipse.jface.text.ITextOperationTarget;
 import org.eclipse.jface.text.ITextViewer;
 import org.eclipse.jface.text.contentassist.BoldStylerProvider;
+import org.eclipse.jface.text.contentassist.ContentAssistEvent;
+import org.eclipse.jface.text.contentassist.ICompletionListener;
 import org.eclipse.jface.text.contentassist.ICompletionProposal;
+import org.eclipse.jface.text.source.ContentAssistantFacade;
+import org.eclipse.jface.text.source.ISourceViewer;
+import org.eclipse.jface.text.source.ISourceViewerExtension4;
 import org.eclipse.jface.viewers.StyledString;
 import org.eclipse.lsp4e.LSPEclipseUtils;
 import org.eclipse.lsp4e.LanguageServerWrapper;
@@ -42,8 +54,10 @@ import org.eclipse.lsp4e.operations.completion.LSCompletionProposal;
 import org.eclipse.lsp4e.operations.completion.LSContentAssistProcessor;
 import org.eclipse.lsp4e.test.utils.TestUtils;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServerFactory;
+import org.eclipse.lsp4e.ui.Messages;
 import org.eclipse.lsp4e.ui.UI;
 import org.eclipse.lsp4j.CompletionItem;
+import org.eclipse.lsp4j.CompletionItemDefaults;
 import org.eclipse.lsp4j.CompletionItemKind;
 import org.eclipse.lsp4j.CompletionList;
 import org.eclipse.lsp4j.InsertTextFormat;
@@ -52,8 +66,13 @@ import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.TextEdit;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.StyleRange;
 import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
+import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.texteditor.ITextEditor;
 import org.junit.jupiter.api.Test;
@@ -731,5 +750,357 @@ public class IncompleteCompletionTest extends AbstractCompletionTest {
 		final var incompleIndicatingProcessor = new LSContentAssistProcessor(true, true);
 		ICompletionProposal[] proposalsWithIncompleteProposal = incompleIndicatingProcessor.computeCompletionProposals(viewer, 0);
 		assertEquals(0, proposalsWithIncompleteProposal.length);
+	}
+
+	/**
+	 * The text in the range of the text edit must match the filter text, not only
+	 * the end of that text. rust-analyzer gives "pub(crate)" for the start of a
+	 * struct field, with a range that covers the typed "na": "a" is in "crate", but
+	 * "na" is not.
+	 */
+	@Test
+	public void testFilterUsesAllReplacedText(MockLanguageServerFactory factory) throws CoreException {
+		final var replacedRange = new Range(new Position(0, 0), new Position(0, 2));
+		final var items = List.of(createCompletionItem("pub(crate)", CompletionItemKind.Keyword, replacedRange),
+				createCompletionItem("name", CompletionItemKind.Field, replacedRange));
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(new CompletionList(true, items));
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+	}
+
+	/**
+	 * As in VS Code, the first typed character must match at the start of a word of
+	 * the filter text: "user" is in "pub(super)" in this order, but not from the
+	 * start of a word.
+	 */
+	@Test
+	public void testFilterMatchesFirstCharacterAtWordStart(MockLanguageServerFactory factory) throws CoreException {
+		final var replacedRange = new Range(new Position(0, 0), new Position(0, 4));
+		final var items = List.of(createCompletionItem("pub(super)", CompletionItemKind.Keyword, replacedRange),
+				createCompletionItem("userName", CompletionItemKind.Field, replacedRange));
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(new CompletionList(true, items));
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "user"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 4);
+		assertEquals(List.of("userName"), displayStrings(proposals));
+	}
+
+	/**
+	 * The same rules apply to an item that gets its text edit from the edit range
+	 * in the item defaults of the list.
+	 */
+	@Test
+	public void testFilterUsesAllReplacedTextOfDefaultEditRange(MockLanguageServerFactory factory)
+			throws CoreException {
+		final var list = new CompletionList(true, List.of(new CompletionItem("pub(crate)"), new CompletionItem("name")));
+		list.setItemDefaults(editRangeDefaults(new Range(new Position(0, 0), new Position(0, 2))));
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(list);
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+	}
+
+	/**
+	 * Content assist computes the proposals again for each typed character while
+	 * the list is incomplete. After a typed "," the server gives proposals for a
+	 * new word, like "pub(crate)" for the next struct field. These must not show,
+	 * so that the popup closes, as it does in VS Code.
+	 */
+	@Test
+	public void testNoProposalsForNewWordWhenIncompleteListContinues(MockLanguageServerFactory factory)
+			throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(nameList());
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+
+		// The same session continues after the typed ","
+		factory.getServer().setCompletionList(newWordList());
+		viewer.getDocument().replace(2, 0, ",");
+		proposals = contentAssistProcessor.computeCompletionProposals(viewer, 3);
+		assertEquals(List.of(), displayStrings(proposals));
+
+		// A new session after "," (for example Ctrl+Space) still gives the proposals
+		// for the new word
+		proposals = new LSContentAssistProcessor(true, false).computeCompletionProposals(viewer, 3);
+		assertEquals(List.of("pub(crate)"), displayStrings(proposals));
+	}
+
+	/**
+	 * The user can type while the server computes the list. The list is for the
+	 * document at the time of the request, so the typed "," still starts a new word.
+	 */
+	@Test
+	public void testNoProposalsForNewWordWhenTypedDuringRequest(MockLanguageServerFactory factory)
+			throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(nameList());
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+		// Start the language server before the delay
+		assertEquals(List.of("name"), displayStrings(contentAssistProcessor.computeCompletionProposals(viewer, 2)));
+
+		factory.getServer().setTimeToProceedQueries(500);
+		final var request = CompletableFuture
+				.supplyAsync(() -> contentAssistProcessor.computeCompletionProposals(viewer, 2));
+		Thread.sleep(100);
+		viewer.getDocument().replace(2, 0, ",");
+		waitForAndAssertCondition("request done", TIMEOUT, request::isDone);
+		assertEquals(List.of("name"), displayStrings(request.get(0, TimeUnit.SECONDS)));
+
+		factory.getServer().setTimeToProceedQueries(0);
+		factory.getServer().setCompletionList(newWordList());
+		assertEquals(List.of(), displayStrings(contentAssistProcessor.computeCompletionProposals(viewer, 3)));
+	}
+
+	/**
+	 * The same rule applies to an item that gets its text edit from the edit range
+	 * in the item defaults of the list.
+	 */
+	@Test
+	public void testNoProposalsForNewWordOfDefaultEditRange(MockLanguageServerFactory factory) throws Exception {
+		final var firstList = new CompletionList(true, List.of(new CompletionItem("name")));
+		firstList.setItemDefaults(editRangeDefaults(new Range(new Position(0, 0), new Position(0, 2))));
+		final var secondList = new CompletionList(true, List.of(new CompletionItem("pub(crate)")));
+		secondList.setItemDefaults(editRangeDefaults(new Range(new Position(0, 3), new Position(0, 3))));
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(firstList);
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+
+		factory.getServer().setCompletionList(secondList);
+		viewer.getDocument().replace(2, 0, ",");
+		proposals = contentAssistProcessor.computeCompletionProposals(viewer, 3);
+		assertEquals(List.of(), displayStrings(proposals));
+	}
+
+	/**
+	 * When the document did not change at the cursor only, for example after a
+	 * replaced selection, the completion context is new, so the proposals for a new
+	 * word show.
+	 */
+	@Test
+	public void testProposalsForNewWordWhenDocumentChangedElsewhere(MockLanguageServerFactory factory)
+			throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(nameList());
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na,"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+
+		// The cursor moves, but the document does not change
+		factory.getServer().setCompletionList(newWordList());
+		proposals = contentAssistProcessor.computeCompletionProposals(viewer, 3);
+		assertEquals(List.of("pub(crate)"), displayStrings(proposals));
+	}
+
+	/**
+	 * A new content assist session, for example Ctrl+Space, ends the incomplete
+	 * list of the previous session, so the proposals for a new word show again.
+	 */
+	@Test
+	public void testNewSessionShowsProposalsForNewWord(MockLanguageServerFactory factory) throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(nameList());
+		});
+
+		final var viewer = (ISourceViewer) TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+		final var sessions = listenToSessions(viewer);
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+
+		factory.getServer().setCompletionList(newWordList());
+		viewer.getDocument().replace(2, 0, ",");
+		viewer.setSelectedRange(3, 0);
+		((ITextOperationTarget) viewer).doOperation(ISourceViewer.CONTENTASSIST_PROPOSALS);
+		try {
+			waitForAndAssertCondition("session started", TIMEOUT, () -> sessions.started.get() > 0);
+			proposals = contentAssistProcessor.computeCompletionProposals(viewer, 3);
+			assertEquals(List.of("pub(crate)"), displayStrings(proposals));
+		} finally {
+			closePopup(viewer, sessions);
+		}
+	}
+
+	/**
+	 * A typed trigger character starts a new completion context, so the proposals
+	 * after it show, also when the list before it was incomplete.
+	 */
+	@Test
+	public void testProposalsAfterTriggerCharacterWhenIncompleteListContinues(MockLanguageServerFactory factory)
+			throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(new CompletionList(true, List.of(createCompletionItem("abc",
+					CompletionItemKind.Variable, new Range(new Position(0, 0), new Position(0, 1))))));
+			server.setCompletionTriggerChars(Set.of("."));
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "a"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 1);
+		assertEquals(List.of("abc"), displayStrings(proposals));
+		assertEquals(".", String.valueOf(contentAssistProcessor.getCompletionProposalAutoActivationCharacters()));
+
+		factory.getServer().setCompletionList(new CompletionList(true, List.of(createCompletionItem("length",
+				CompletionItemKind.Field, new Range(new Position(0, 2), new Position(0, 2))))));
+		viewer.getDocument().replace(1, 0, ".");
+		proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("length"), displayStrings(proposals));
+	}
+
+	/**
+	 * Types in the editor while the proposal popup of an incomplete list is open.
+	 * The processor of the editor adds the "Continue typing" item, so JFace computes
+	 * the proposals again for each typed character. After the typed ",", no
+	 * proposal is for the same word, so the popup closes and does not offer
+	 * "pub(crate)".
+	 */
+	@Test
+	public void testPopupClosesAfterTypedSeparator(MockLanguageServerFactory factory) throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(nameList());
+		});
+
+		final var viewer = (ISourceViewer) TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+		final var sessions = listenToSessions(viewer);
+		viewer.getTextWidget().forceFocus();
+		viewer.setSelectedRange(2, 0);
+		// The viewer takes the first key pressed in it for a scroll, which closes the
+		// popup: press one before
+		press(viewer, SWT.SHIFT, (char) 0);
+		((ITextOperationTarget) viewer).doOperation(ISourceViewer.CONTENTASSIST_PROPOSALS);
+		try {
+			final var expected = List.of("name", Messages.completionIncomplete);
+			waitForAndAssertCondition("popup shows the proposals for \"na\"", TIMEOUT,
+					() -> assertEquals(expected, sessions.shownItems()));
+
+			factory.getServer().setCompletionList(newWordList());
+			press(viewer, ',', ',');
+			waitForAndAssertCondition(TIMEOUT, () -> assertTrue(sessions.isEnded(),
+					"session ended, document \"" + viewer.getDocument().get() + "\", shown " + sessions.shownItems()));
+			assertEquals("na,", viewer.getDocument().get());
+			assertEquals(expected, sessions.shownItems());
+		} finally {
+			closePopup(viewer, sessions);
+		}
+	}
+
+	private static final int TIMEOUT = 5_000;
+
+	/**
+	 * @return the incomplete list of the server for the typed "na"
+	 */
+	private CompletionList nameList() {
+		return new CompletionList(true, List.of(
+				createCompletionItem("name", CompletionItemKind.Field, new Range(new Position(0, 0), new Position(0, 2)))));
+	}
+
+	/**
+	 * @return the incomplete list of the server after "na,": an item for a new word
+	 */
+	private CompletionList newWordList() {
+		return new CompletionList(true, List.of(createCompletionItem("pub(crate)", CompletionItemKind.Keyword,
+				new Range(new Position(0, 3), new Position(0, 3)))));
+	}
+
+	private static CompletionItemDefaults editRangeDefaults(Range range) {
+		final var defaults = new CompletionItemDefaults();
+		defaults.setEditRange(Either.forLeft(range));
+		return defaults;
+	}
+
+	private static List<String> displayStrings(ICompletionProposal[] proposals) {
+		return Arrays.stream(proposals).map(ICompletionProposal::getDisplayString).toList();
+	}
+
+	/** Presses a key in the editor like the user, verify key listeners included. */
+	private static void press(ISourceViewer viewer, int keyCode, char character) {
+		final var event = new Event();
+		event.widget = viewer.getTextWidget();
+		event.keyCode = keyCode;
+		event.character = character;
+		viewer.getTextWidget().notifyListeners(SWT.KeyDown, event);
+	}
+
+	private static void closePopup(ISourceViewer viewer, Sessions sessions) {
+		if (!sessions.isEnded()) {
+			press(viewer, SWT.ESC, SWT.ESC);
+			waitForAndAssertCondition("session ended", TIMEOUT, sessions::isEnded);
+		}
+		viewer.getTextWidget().getDisplay().syncExec(() -> {
+			((ISourceViewerExtension4) viewer).getContentAssistantFacade().removeCompletionListener(sessions);
+		});
+	}
+
+	private static Sessions listenToSessions(ISourceViewer viewer) {
+		final var sessions = new Sessions();
+		final ContentAssistantFacade contentAssistant = ((ISourceViewerExtension4) viewer).getContentAssistantFacade();
+		assertNotNull(contentAssistant);
+		contentAssistant.addCompletionListener(sessions);
+		return sessions;
+	}
+
+	/**
+	 * Counts the content assist sessions and records the shown proposals. JFace
+	 * sends the events of a session more than once.
+	 */
+	private static class Sessions implements ICompletionListener {
+		final AtomicInteger started = new AtomicInteger();
+		final AtomicInteger ended = new AtomicInteger();
+		private List<String> shownItems = List.of();
+
+		boolean isEnded() {
+			return started.get() > 0 && ended.get() >= started.get();
+		}
+
+		@Override
+		public void assistSessionStarted(ContentAssistEvent event) {
+			started.incrementAndGet();
+		}
+
+		@Override
+		public void assistSessionEnded(ContentAssistEvent event) {
+			ended.incrementAndGet();
+		}
+
+		@Override
+		public void selectionChanged(@Nullable ICompletionProposal proposal, boolean smartToggle) {
+		}
+
+		/** @return the items of the open proposal popup, or the last items shown */
+		List<String> shownItems() {
+			for (Shell shell : UI.getDisplay().getShells()) {
+				final Table table = shell.isVisible() ? TestUtils.findCompletionSelectionControl(shell) : null;
+				if (table != null && table.getItemCount() > 0) {
+					shownItems = Arrays.stream(table.getItems()).map(TableItem::getText).toList();
+				}
+			}
+			return shownItems;
+		}
 	}
 }

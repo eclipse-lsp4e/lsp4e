@@ -84,6 +84,40 @@ public final class CompletionProposalTools {
 	}
 
 	/**
+	 * Like {@link #isSubstringFoundOrderedInString(String, String)}, but the first
+	 * character of {@code subString} must be at the start of a word of
+	 * {@code string}: at its start, at or after a character that is not a letter or
+	 * a digit, or at an upper case letter. This is the rule of VS Code for the first
+	 * character. Example: "na" and "user" are not found in "pub(crate)" and
+	 * "pub(super)", "cr" is found in "pub(crate)", "b" is found in "AB", ".b" is
+	 * found in "a.b".
+	 */
+	static boolean isFoundFromWordStart(String subString, String string) {
+		if (subString.isEmpty()) {
+			return true;
+		}
+		final char first = Character.toLowerCase(subString.charAt(0));
+		final String rest = subString.substring(1);
+		for (int i = 0; i < string.length(); i++) {
+			final char c = string.charAt(i);
+			if (Character.toLowerCase(c) == first && isWordStart(string, i)
+					&& isSubstringFoundOrderedInString(rest, string.substring(i + 1))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isWordStart(String string, int i) {
+		if (i == 0) {
+			return true;
+		}
+		final char c = string.charAt(i);
+		return !Character.isLetterOrDigit(string.charAt(i - 1)) || !Character.isLetterOrDigit(c)
+				|| Character.isUpperCase(c);
+	}
+
+	/**
 	 * Uses the document's filter and the completion's filter to decided which
 	 * category the match is.<br>
 	 * Category 1:<br>

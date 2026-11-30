@@ -898,7 +898,9 @@ public class LSCompletionProposal
 		try {
 			String documentFilter = getDocumentFilter(offset);
 			if (!documentFilter.isEmpty()) {
-				return !(isIncomplete && currentOffset != initialOffset) && CompletionProposalTools.isSubstringFoundOrderedInString(documentFilter, getFilterString());
+				return !(isIncomplete && currentOffset != initialOffset)
+						&& CompletionProposalTools.isSubstringFoundOrderedInString(documentFilter, getFilterString())
+						&& isReplacedTextMatched(documentFilter, offset);
 			} else if (item.getTextEdit() != null) {
 				return offset == LSPEclipseUtils.toOffset(getTextEditRange().getStart(), document);
 			}
@@ -906,6 +908,28 @@ public class LSCompletionProposal
 			LanguageServerPlugin.logError(e);
 		}
 		return true;
+	}
+
+	/**
+	 * For an item of an incomplete list with a text edit, the server tells which
+	 * text the item replaces: from the start of the edit range to the cursor. As in
+	 * VS Code, all of that text must match the filter text, and its first character
+	 * must match at the start of a word of the filter text. The document filter is
+	 * only the longest end of that text that matches. Without this check, after
+	 * "na" an item "pub(crate)" stays in the list, because "a" is in "crate". The
+	 * server computes a new incomplete list for each typed character, so the check
+	 * does not hide an item that the server sends for the typed word. Complete lists
+	 * keep the old filter.
+	 *
+	 * @param documentFilter the document filter at {@code offset}, not empty
+	 */
+	private boolean isReplacedTextMatched(String documentFilter, int offset) {
+		if (!isIncomplete || item.getTextEdit() == null) {
+			return true;
+		}
+		// With a text edit, bestOffset is the start of the edit range
+		return documentFilter.length() == offset - bestOffset
+				&& CompletionProposalTools.isFoundFromWordStart(documentFilter, getFilterString());
 	}
 
 	@Override

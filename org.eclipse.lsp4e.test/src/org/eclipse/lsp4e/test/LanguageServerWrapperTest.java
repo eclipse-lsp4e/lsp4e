@@ -133,7 +133,11 @@ public class LanguageServerWrapperTest extends AbstractTestWithProject {
 		if (ForkJoinPool.commonPool().getActiveThreadCount() > startingActiveThreads)
 			throw new AssertionError("timeout waiting for ForkJoinPool.commonPool to go quiet");
 
-		assertEquals(factory.connectionProviderStartCounter.get(), factory.connectionProviderStopCounter.get());
+		// stop() closes the connection in a task of ForkJoinPool.commonPool. A task in
+		// the queue is not an active thread, so the pool can be quiet before all
+		// connections are closed: wait for the last ones.
+		waitForAndAssertCondition(10_000, () -> assertEquals(factory.connectionProviderStartCounter.get(),
+				factory.connectionProviderStopCounter.get()));
 	}
 
 }
