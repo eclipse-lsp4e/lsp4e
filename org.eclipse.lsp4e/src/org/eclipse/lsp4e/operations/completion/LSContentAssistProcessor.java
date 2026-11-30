@@ -17,6 +17,7 @@ import static org.eclipse.lsp4e.internal.ArrayUtil.NO_CHARS;
 import static org.eclipse.lsp4e.internal.NullSafetyHelper.castNonNull;
 
 import java.net.URI;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -24,12 +25,15 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.jdt.annotation.Nullable;
@@ -37,10 +41,14 @@ import org.eclipse.jface.text.BadLocationException;
 import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.ITextViewer;
 import org.eclipse.jface.text.contentassist.CompletionProposal;
+import org.eclipse.jface.text.contentassist.ContentAssistEvent;
+import org.eclipse.jface.text.contentassist.ICompletionListener;
 import org.eclipse.jface.text.contentassist.ICompletionProposal;
 import org.eclipse.jface.text.contentassist.IContentAssistProcessor;
 import org.eclipse.jface.text.contentassist.IContextInformation;
 import org.eclipse.jface.text.contentassist.IContextInformationValidator;
+import org.eclipse.jface.text.source.ContentAssistantFacade;
+import org.eclipse.jface.text.source.ISourceViewerExtension4;
 import org.eclipse.lsp4e.LSPEclipseUtils;
 import org.eclipse.lsp4e.LanguageServerPlugin;
 import org.eclipse.lsp4e.LanguageServerWrapper;
@@ -80,6 +88,55 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 	private @Nullable CompletableFuture<List<@Nullable Void>> contextInformationLanguageServersFuture;
 	private volatile char[] contextTriggerChars = NO_CHARS;
 	private final boolean incompleteAsCompletionItem;
+
+	/**
+	 * The last incomplete completion list of a content assist session.
+	 *
+	 * @param document       the document of the list, weak so that a closed editor
+	 *                       is not kept in memory
+	 * @param offset         the cursor offset of the list
+	 * @param documentLength the length of the document at that offset
+	 */
+	private record IncompleteList(WeakReference<IDocument> document, int offset, int documentLength) {
+	}
+
+	/**
+	 * Content assist computes the proposals again for each typed character while
+	 * the list is incomplete. This is a restart of the session, not a new session,
+	 * so the list stays until a session starts or ends. The proposals are computed
+	 * in a background thread and the session events come in the UI thread, so
+	 * {@link #incompleteList} and {@link #session} change only together, with this
+	 * lock.
+	 */
+	private final Object sessionLock = new Object();
+	private @Nullable IncompleteList incompleteList;
+	/**
+	 * Changes when a session starts or ends, in the UI thread, also while a
+	 * computation runs
+	 */
+	private final AtomicInteger session = new AtomicInteger();
+	/**
+	 * The content assistants with the {@link #sessionListener}. A processor can be
+	 * used in more than one viewer. Weak references, so that a closed editor is not
+	 * kept in memory.
+	 */
+	private final Set<ContentAssistantFacade> listenedContentAssistants = Collections
+			.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+	private final ICompletionListener sessionListener = new ICompletionListener() {
+		@Override
+		public void assistSessionStarted(ContentAssistEvent event) {
+			newSession();
+		}
+
+		@Override
+		public void assistSessionEnded(ContentAssistEvent event) {
+			newSession();
+		}
+
+		@Override
+		public void selectionChanged(@Nullable ICompletionProposal proposal, boolean smartToggle) {
+		}
+	};
 
 	/**
 	 * The cancellation support used to cancel previous LSP requests
@@ -133,6 +190,23 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 		if (uri == null) {
 			return NO_COMPLETION_PROPOSALS;
 		}
+
+		final boolean sessionsTracked = listenToContentAssistSessions(viewer);
+		// Before the request: the user can type more while the server computes
+		final int documentLength = document.getLength();
+		final IncompleteList previousList;
+		final int sessionAtStart;
+		synchronized (sessionLock) {
+			previousList = incompleteList;
+			sessionAtStart = session.get();
+		}
+		// The previous list is for the same word only if the document changed at the
+		// cursor and nowhere else. A replaced selection or an edit before the cursor
+		// makes a new completion context.
+		final int previousIncompleteListOffset = previousList != null && previousList.document().get() == document
+				&& documentLength - previousList.documentLength() == offset - previousList.offset()
+						? previousList.offset()
+						: -1;
 
 		initiateLanguageServers(document);
 
@@ -196,6 +270,26 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 			}
 			completeProposals.add(completeProposal);
 		}
+		if (previousIncompleteListOffset >= 0
+				&& !containsTriggerCharacter(document, previousIncompleteListOffset, offset)) {
+			// The session continues an incomplete list: keep only the proposals for the
+			// same word, as VS Code does. A proposal whose text edit starts after the
+			// cursor offset of the previous list is for a new word, for example after a
+			// typed "," or " ". Without a text edit, the start of the word is only a guess
+			// from the insert text, and a fuzzy match looks like a new word, so such
+			// proposals stay.
+			completeProposals.removeIf(proposal -> proposal.getItem().getTextEdit() != null
+					&& proposal.getBestOffset() > previousIncompleteListOffset);
+		}
+		if (sessionsTracked && anyIncomplete.get() && !completeProposals.isEmpty()) {
+			final var list = new IncompleteList(new WeakReference<>(document), offset, documentLength);
+			synchronized (sessionLock) {
+				// After the end of the session, the list belongs to no session
+				if (session.get() == sessionAtStart) {
+					incompleteList = list;
+				}
+			}
+		}
 		completeProposals.sort(proposalComparator);
 		final ICompletionProposal incompleteProposal = createIncompleteProposal(offset, anyIncomplete.get());
 		if (incompleteProposal != null && !completeProposals.isEmpty()) {
@@ -208,6 +302,54 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 			return incompleteProposals.toArray(ICompletionProposal[]::new);
 		}
 		return completeProposals.toArray(ICompletionProposal[]::new);
+	}
+
+	/**
+	 * Listens to the content assist sessions of the viewer, so that a restart of a
+	 * session for an incomplete list can be told from a new session.
+	 *
+	 * @return {@code true} if the sessions of the viewer are tracked
+	 */
+	private boolean listenToContentAssistSessions(ITextViewer viewer) {
+		if (!(viewer instanceof ISourceViewerExtension4 sourceViewer)) {
+			return false;
+		}
+		ContentAssistantFacade contentAssistant = sourceViewer.getContentAssistantFacade();
+		if (contentAssistant == null) {
+			return false;
+		}
+		if (listenedContentAssistants.add(contentAssistant)) {
+			contentAssistant.addCompletionListener(sessionListener);
+		}
+		return true;
+	}
+
+	private void newSession() {
+		synchronized (sessionLock) {
+			session.incrementAndGet();
+			incompleteList = null;
+		}
+	}
+
+	private boolean containsTriggerCharacter(IDocument document, int start, int end) {
+		// The field, and not getCompletionProposalAutoActivationCharacters(), which can
+		// switch to the document of the active editor
+		getFuture(completionTriggerCharsFuture);
+		final char[] triggers = completionTriggerChars;
+		try {
+			for (int i = start; i < end; i++) {
+				char c = document.getChar(i);
+				for (char trigger : triggers) {
+					if (c == trigger) {
+						return true;
+					}
+				}
+			}
+		} catch (BadLocationException e) {
+			// The document changed: treat it as a new completion context
+			return true;
+		}
+		return false;
 	}
 
 	private ICompletionProposal[] createErrorProposal(int offset, Exception ex) {
