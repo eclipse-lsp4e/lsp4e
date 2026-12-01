@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+  <!-- Server box -->
+  <rect x="2" y="3" width="12" height="10" rx="1" fill="#FFC107" stroke="#F57C00" stroke-width="1"/>
+  
+  <!-- Server details -->
+  <circle cx="4" cy="5.5" r="0.8" fill="#FFD54F"/>
+  <circle cx="6" cy="5.5" r="0.8" fill="#FFD54F"/>
+  
+  <!-- Starting indicator lines (partial) -->
+  <line x1="8" y1="5.5" x2="10" y2="5.5" stroke="#FFD54F" stroke-width="1"/>
+  <line x1="4" y1="8" x2="8" y2="8" stroke="#FFD54F" stroke-width="1"/>
+  <line x1="4" y1="10.5" x2="7" y2="10.5" stroke="#FFD54F" stroke-width="1"/>
+</svg>

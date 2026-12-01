@@ -92,10 +92,7 @@ public class LoggingStreamConnectionProviderProxy implements StreamConnectionPro
 
 	@Override
 	public <T> @Nullable T getAdapter(@Nullable Class<T> adapter) {
-		if(adapter == ProcessHandle.class) {
-			return Adapters.adapt(provider, adapter);
-		}
-		return null;
+		return Adapters.adapt(provider, adapter);
 	}
 
 	@Override

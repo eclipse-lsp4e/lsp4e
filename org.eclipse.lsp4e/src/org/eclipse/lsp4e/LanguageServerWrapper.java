@@ -91,8 +91,11 @@ import org.eclipse.lsp4e.internal.files.FileSystemWatcherManager;
 import org.eclipse.lsp4e.logging.LoggingStreamConnectionProviderProxy;
 import org.eclipse.lsp4e.logging.LoggingUtils;
 import org.eclipse.lsp4e.logging.LoggingWriter;
+import org.eclipse.lsp4e.server.ProcessStreamConnectionProvider;
 import org.eclipse.lsp4e.server.StreamConnectionProvider;
 import org.eclipse.lsp4e.ui.Messages;
+import org.eclipse.lsp4e.ui.explorer.traces.TraceManager;
+import org.eclipse.lsp4e.ui.explorer.traces.TracingMessageConsumer;
 import org.eclipse.lsp4j.ClientCapabilities;
 import org.eclipse.lsp4j.ClientInfo;
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams;
@@ -106,6 +109,7 @@ import org.eclipse.lsp4j.InitializedParams;
 import org.eclipse.lsp4j.RegistrationParams;
 import org.eclipse.lsp4j.ServerCapabilities;
 import org.eclipse.lsp4j.ServerInfo;
+import org.eclipse.lsp4j.SetTraceParams;
 import org.eclipse.lsp4j.TextDocumentSyncKind;
 import org.eclipse.lsp4j.TextDocumentSyncOptions;
 import org.eclipse.lsp4j.UnregistrationParams;
@@ -206,7 +210,7 @@ public class LanguageServerWrapper {
 		}
 	}
 
-	private static class LanguageServerContext {
+	private class LanguageServerContext {
 		final AtomicBoolean cancelled = new AtomicBoolean(false);
 
 		@Nullable Future<?> launcherFuture;
@@ -245,6 +249,9 @@ public class LanguageServerWrapper {
 				traceWriter.close();
 			}
 
+			if (serverStatus == ServerStatus.stopping) {
+				setServerStatus(ServerStatus.stopped);
+			}
 		}
 	}
 
@@ -258,6 +265,9 @@ public class LanguageServerWrapper {
 
 	private volatile @Nullable InitializeResult initializeResult;
 	private volatile @Nullable ServerInfo serverInfo;
+
+	// Server status tracking
+	private volatile ServerStatus serverStatus = ServerStatus.none;
 
 	private final AtomicReference<@Nullable IProgressMonitor> initializeFutureMonitorRef = new AtomicReference<>();
 	private final int initializeFutureNumberOfStages = 7;
@@ -274,6 +284,11 @@ public class LanguageServerWrapper {
 
 	private boolean initiallySupportsWorkspaceFolders = false;
 	private final IResourceChangeListener workspaceFolderUpdater = new WorkspaceFolderListener();
+
+	/** Set when a startup attempt begins, reset to -1 by each new one; see {@link #getStartupDurationMillis()}. */
+	private volatile long startRequestedAtMillis = -1;
+	/** Set when a startup attempt completes; see {@link #getStartupDurationMillis()}. */
+	private volatile long startedAtMillis = -1;
 
 	/**
 	 * Tracks the static and dynamically registered server capabilities; owns the
@@ -343,6 +358,7 @@ public class LanguageServerWrapper {
 				this::getLanguageId, this::capabilitiesChanged);
 		// Read preference to determine whether to enable the workspace resource fallback for this server.
 		this.resourceFallbackEnabled = isNonBufferedFileListenerEnabled();
+		setServerStatus(ServerStatus.none);
 	}
 
 	void stopDispatcher() {
@@ -429,6 +445,9 @@ public class LanguageServerWrapper {
 			}
 		}
 		if (this.initializeFuture == null || forceRestart) {
+			startRequestedAtMillis = System.currentTimeMillis();
+			startedAtMillis = -1;
+			setServerStatus(ServerStatus.starting);
 			final URI rootURI = getRootURI();
 			final Job job = createInitializeLanguageServerJob();
 			final LanguageServerContext workingContext = context;
@@ -465,7 +484,7 @@ public class LanguageServerWrapper {
 					}
 
 					UnaryOperator<MessageConsumer> wrapper = consumer -> message -> {
-						logMessage(message);
+						logMessage(message, consumer);
 						consumer.consume(message);
 						final var lspStreamProvider = workingContext.lspStreamProvider;
 						final var languageServer = workingContext.languageServer;
@@ -528,6 +547,8 @@ public class LanguageServerWrapper {
 				synchronized (workingContext) {
 					markInitializationProgress(workingContext);
 					castNonNull(workingContext.languageServer).initialized(new InitializedParams());
+					startedAtMillis = System.currentTimeMillis();
+					setServerStatus(ServerStatus.started);
 				}
 			}).thenRun(() -> {
 				synchronized (workingContext) {
@@ -665,6 +686,27 @@ public class LanguageServerWrapper {
 		return Adapters.adapt(context.lspStreamProvider, ProcessHandle.class);
 	}
 
+	/**
+	 * @return the command line used to start the current process of this language server instance,
+	 *         or {@code null} if it isn't a {@link ProcessStreamConnectionProvider} or hasn't started
+	 */
+	@Nullable
+	public List<String> getCurrentProcessCommandLine() {
+		ProcessStreamConnectionProvider provider = Adapters.adapt(context.lspStreamProvider,
+				ProcessStreamConnectionProvider.class);
+		return provider != null ? provider.getCommands() : null;
+	}
+
+	/**
+	 * @return how long the last startup attempt took (in milliseconds) once it has completed, or
+	 *         {@code -1} if the server has never started or is still starting
+	 */
+	public long getStartupDurationMillis() {
+		long requestedAt = startRequestedAtMillis;
+		long startedAt = startedAtMillis;
+		return requestedAt >= 0 && startedAt >= 0 ? startedAt - requestedAt : -1;
+	}
+
 	private ClientInfo getClientInfo(String name) {
 		String pluginVersion = Platform.getBundle(LanguageServerPlugin.PLUGIN_ID).getVersion().toString();
 		final var clientInfo = new ClientInfo(name, pluginVersion);
@@ -696,10 +738,21 @@ public class LanguageServerWrapper {
 			&& Boolean.TRUE.equals(serverCapabilities.getWorkspace().getWorkspaceFolders().getSupported());
 	}
 
-	private void logMessage(Message message) {
+	private void logMessage(Message message, MessageConsumer consumer) {
 		if (LanguageServerPlugin.DEBUG) {
 			LanguageServerPlugin.logInfo(message.getClass().getSimpleName() + '\n' + message);
 		}
+		TracingMessageConsumer tracingConsumer = TraceManager.getInstance().getTracingConsumer(this);
+		// Trace level is a server-definition-wide setting (see the "Server" detail panel), not
+		// tied to this particular instance/connection.
+		ServerTrace traceLevel = TraceManager.getInstance().getTraceLevel(serverDefinition.id);
+		if (traceLevel != ServerTrace.off) {
+			String traceString = tracingConsumer.log(message, consumer, traceLevel);
+			if (traceString != null) {
+				TraceManager.getInstance().addTrace(this, traceString);
+			}
+		}
+
 	}
 
 	/** The launcher is not started yet, so {@link #isActive()} is still false although the startup is running. */
@@ -733,6 +786,7 @@ public class LanguageServerWrapper {
 	}
 
 	private void startStopTimerTask() {
+		setServerStatus(ServerStatus.stopping);
 		synchronized (timer) {
 			if (stopTimerTask != null) {
 				stopTimerTask.cancel();
@@ -759,6 +813,7 @@ public class LanguageServerWrapper {
 	}
 
 	public synchronized void stop() {
+		setServerStatus(ServerStatus.stopping);
 		if (initializeFuture != null) {
 			initializeFuture.cancel(true);
 			initializeFuture = null;
@@ -1764,5 +1819,35 @@ public class LanguageServerWrapper {
 
 	public @Nullable LanguageClient getLanguageClient() {
 		return this.languageClient;
+	}
+
+	/**
+	 * Returns the current server status.
+	 *
+	 * @return the server status
+	 */
+	public ServerStatus getServerStatus() {
+		return serverStatus;
+	}
+
+	/**
+	 * Sets the server status and notifies listeners.
+	 *
+	 * @param status the new server status
+	 */
+	private void setServerStatus(ServerStatus status) {
+		if (this.serverStatus != status) {
+			this.serverStatus = status;
+			LanguageServerLifecycleManager.getInstance().notifyStatusChanged(this, status);
+		}
+	}
+
+	public void setTrace(ServerTrace trace) {
+		var server = context.languageServer;
+		if(server == null) {
+			return;
+		}
+		SetTraceParams params = new SetTraceParams(trace.name());
+		server.setTrace(params);
 	}
 }
