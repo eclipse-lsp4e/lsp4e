@@ -126,6 +126,60 @@ public final class Messages extends NLS {
 	public static String InlineCompletion_status_error;
 	public static String InlineCompletion_keyBindingsFilter;
 
+	public static String explorer_emptySelection;
+	public static String explorer_findReplace;
+	public static String explorer_findReplaceTooltip;
+	public static String explorer_scrollToEnd;
+	public static String explorer_scrollToEndTooltip;
+	public static String explorer_clear;
+	public static String explorer_clearTooltip;
+	public static String explorer_pushFold;
+	public static String explorer_pushFoldTooltip;
+	public static String explorer_stopServer;
+	public static String explorer_startServer;
+	public static String explorer_restartServer;
+	public static String explorer_clearTraces;
+	public static String explorer_clearLogs;
+	public static String explorer_clearErrors;
+	public static String explorer_global;
+	public static String explorer_tabOverview;
+	public static String explorer_enableTrace;
+	public static String explorer_tabTraces;
+	public static String explorer_tabLogs;
+	public static String explorer_tabErrors;
+	public static String explorer_find_placeholder;
+	public static String explorer_find_previousTooltip;
+	public static String explorer_find_nextTooltip;
+	public static String explorer_find_matchCase;
+	public static String explorer_find_matchWholeWord;
+	public static String explorer_find_useRegex;
+	public static String explorer_find_closeTooltip;
+	public static String explorer_find_invalidPattern;
+	public static String explorer_find_noResults;
+	public static String explorer_find_matchOf;
+	public static String explorer_find_matchResults;
+	public static String explorer_info_instance;
+	public static String explorer_info_status;
+	public static String explorer_info_startupTime;
+	public static String explorer_info_pid;
+	public static String explorer_info_startCommand;
+	public static String explorer_info_copy;
+	public static String explorer_info_copyTooltip;
+	public static String explorer_info_serverInfo;
+	public static String explorer_info_loading;
+	public static String explorer_info_definition;
+	public static String explorer_info_notAvailable;
+	public static String explorer_info_traceLevel;
+	public static String explorer_info_traceLevelTooltip;
+	public static String explorer_showLineNumbers;
+	public static String explorer_def_id;
+	public static String explorer_def_label;
+	public static String explorer_def_singleton;
+	public static String explorer_def_stopTimeout;
+	public static String explorer_def_mappings;
+	public static String explorer_def_contentType;
+	public static String explorer_def_languageId;
+
 	static {
 		NLS.initializeMessages("org.eclipse.lsp4e.ui.messages", Messages.class); //$NON-NLS-1$
 	}

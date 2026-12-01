@@ -18,8 +18,11 @@ import org.eclipse.jface.dialogs.MessageDialog;
 import org.eclipse.jface.notifications.AbstractNotificationPopup;
 import org.eclipse.lsp4e.ui.LSPImages;
 import org.eclipse.lsp4e.ui.UI;
+import org.eclipse.lsp4e.ui.explorer.traces.LogLevel;
+import org.eclipse.lsp4e.ui.explorer.traces.TraceManager;
 import org.eclipse.lsp4j.MessageActionItem;
 import org.eclipse.lsp4j.MessageParams;
+import org.eclipse.lsp4j.MessageType;
 import org.eclipse.lsp4j.ShowMessageRequestParams;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.graphics.Image;
@@ -90,6 +93,17 @@ public class ServerMessageHandler {
 		default:
 			LanguageServerPlugin.logInfo(log.toString());
 		}
+
+		TraceManager.getInstance().addProcessLog(wrapper, toLogLevel(params.getType()), params.getMessage());
+	}
+
+	private static LogLevel toLogLevel(MessageType type) {
+		return switch (type) {
+		case Error -> LogLevel.ERROR;
+		case Warning -> LogLevel.WARNING;
+		case Info -> LogLevel.INFO;
+		default -> LogLevel.LOG;
+		};
 	}
 
 	public static void showMessage(String title, MessageParams params) {

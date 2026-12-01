@@ -91,12 +91,28 @@ public class LanguageServerWrapperTest extends AbstractTestWithProject {
 		final LanguageServerWrapper wrapper = wrapperOf(TestUtils.createFile(project, "shouldUseExtension.lspt", ""));
 		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.RUNNING);
 		wrapper.stop();
-		assertEquals(LanguageServerState.STOPPED, wrapper.getState());
+		// a restart requested while the server is still shutting down overrides it: the pending shutdown no
+		// longer reports STOPPED once it completes
+		assertEquals(LanguageServerState.STOPPING, wrapper.getState());
 		wrapper.start();
 		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.RUNNING);
 
 		waitForAndAssertCondition(5_000, () -> assertEquals(List.of("STOPPED->STARTING", "STARTING->RUNNING",
-				"RUNNING->STOPPED", "STOPPED->STARTING", "STARTING->RUNNING"), transitions));
+				"RUNNING->STOPPING", "STOPPING->STARTING", "STARTING->RUNNING"), transitions));
+	}
+
+	@Test
+	public void testStateReachesStoppedThroughStopping() throws Exception {
+		final List<String> transitions = recordTransitions();
+		final LanguageServerWrapper wrapper = wrapperOf(TestUtils.createFile(project, "shouldUseExtension.lspt", ""));
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.RUNNING);
+		wrapper.stop();
+		assertEquals(LanguageServerState.STOPPING, wrapper.getState());
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.STOPPED);
+
+		waitForAndAssertCondition(5_000, () -> assertEquals(
+				List.of("STOPPED->STARTING", "STARTING->RUNNING", "RUNNING->STOPPING", "STOPPING->STOPPED"),
+				transitions));
 	}
 
 	@Test
