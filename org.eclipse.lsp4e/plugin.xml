@@ -1330,9 +1330,10 @@
    <extension point="org.eclipse.ui.views">
       <view
             category="org.eclipse.lsp4e.views"
-            class="org.eclipse.lsp4e.ui.LanguageServersView"
+            class="org.eclipse.lsp4e.ui.explorer.LanguageServerExplorerView"
+            icon="icons/full/obj16/server.svg"
             id="org.eclipse.lsp4e.ui.languageServersView"
-            name="%view.languageServers.name"
+            name="Language Servers Explorer"
             restorable="true" />
    </extension>
 

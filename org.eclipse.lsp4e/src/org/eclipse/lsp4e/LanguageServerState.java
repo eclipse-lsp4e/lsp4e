@@ -29,6 +29,9 @@ public enum LanguageServerState {
 	/** The server is initialized and its connection is active. */
 	RUNNING,
 
+	/** The server is shutting down in response to a stop request, but has not terminated yet. */
+	STOPPING,
+
 	/**
 	 * The last start of the server failed or was cancelled, or the server terminated without being stopped, such as
 	 * a server process that crashed or a connection that was lost.

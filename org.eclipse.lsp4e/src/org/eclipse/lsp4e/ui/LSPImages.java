@@ -144,6 +144,11 @@ public final class LSPImages {
 	public static final String IMG_OVR_IMPLEMENT = "IMG_OVR_IMPLEMENT"; //$NON-NLS-1$
 	public static final String IMG_OVR_OVERRIDE = "IMG_OVR_OVERRIDE"; //$NON-NLS-1$
 
+	public static final String IMG_LANGUAGE_SERVER = "IMG_LANGUAGE_SERVER"; //$NON-NLS-1$
+	public static final String IMG_SERVER_STARTING = "IMG_SERVER_STARTING"; //$NON-NLS-1$
+	public static final String IMG_SERVER_RUNNING = "IMG_SERVER_RUNNING"; //$NON-NLS-1$
+	public static final String IMG_SERVER_STOPPING = "IMG_SERVER_STOPPING"; //$NON-NLS-1$
+	public static final String IMG_SERVER_STOPPED = "IMG_SERVER_STOPPED"; //$NON-NLS-1$
 
 	public static void initalize(ImageRegistry registry) {
 		imageRegistry = registry;
@@ -188,6 +193,13 @@ public final class LSPImages {
 		declareRegistryImage(IMG_KEY, OBJECT + "key.svg"); //$NON-NLS-1$
 		declareRegistryImage(IMG_EVENT, OBJECT + "event.svg"); //$NON-NLS-1$
 		declareRegistryImage(IMG_OPERATOR, OBJECT + "operator.svg"); //$NON-NLS-1$
+
+		// Language server status icons
+		declareRegistryImage(IMG_LANGUAGE_SERVER, OBJECT + "server.svg"); //$NON-NLS-1$
+		declareRegistryImage(IMG_SERVER_STARTING, OBJECT + "server_starting.svg"); //$NON-NLS-1$
+		declareRegistryImage(IMG_SERVER_RUNNING, OBJECT + "server_started.svg"); //$NON-NLS-1$
+		declareRegistryImage(IMG_SERVER_STOPPING, OBJECT + "server_stopping.svg"); //$NON-NLS-1$
+		declareRegistryImage(IMG_SERVER_STOPPED, OBJECT + "server_stopped.svg"); //$NON-NLS-1$
 
 		declareRegistryImage(IMG_TEXT, OBJECT + "text.svg"); //$NON-NLS-1$
 		declareRegistryImage(IMG_UNIT, OBJECT + "unit.svg"); //$NON-NLS-1$

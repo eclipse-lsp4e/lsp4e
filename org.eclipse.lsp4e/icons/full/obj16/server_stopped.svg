@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16" height="16" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+  <!-- Server box -->
+  <rect x="2" y="3" width="12" height="10" rx="1" fill="#9E9E9E" stroke="#616161" stroke-width="1"/>
+  
+  <!-- Server details -->
+  <circle cx="4" cy="5.5" r="0.8" fill="#BDBDBD"/>
+  <circle cx="6" cy="5.5" r="0.8" fill="#BDBDBD"/>
+  
+  <!-- Stopped indicator (no lines, just dots) -->
+  <circle cx="8" cy="5.5" r="0.5" fill="#BDBDBD"/>
+  <circle cx="10" cy="5.5" r="0.5" fill="#BDBDBD"/>
+  <circle cx="12" cy="5.5" r="0.5" fill="#BDBDBD"/>
+</svg>

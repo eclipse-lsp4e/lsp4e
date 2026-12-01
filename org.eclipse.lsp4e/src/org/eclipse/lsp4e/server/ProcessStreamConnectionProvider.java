@@ -116,7 +116,7 @@ public abstract class ProcessStreamConnectionProvider implements StreamConnectio
 		return process;
 	}
 
-	protected @Nullable List<String> getCommands() {
+	public @Nullable List<String> getCommands() {
 		return commands;
 	}
 
