@@ -67,10 +67,7 @@ public class StyleRangeHolder implements ITextListener {
 	}
 
 	private StyleRange clone(final StyleRange styleRange) {
-		final var clonedStyleRange = new StyleRange(styleRange.start, styleRange.length, styleRange.foreground,
-				styleRange.background, styleRange.fontStyle);
-		clonedStyleRange.strikeout = styleRange.strikeout;
-		return clonedStyleRange;
+		return (StyleRange) styleRange.clone();
 	}
 
 	private boolean isContained(final int offset, final IRegion region) {
