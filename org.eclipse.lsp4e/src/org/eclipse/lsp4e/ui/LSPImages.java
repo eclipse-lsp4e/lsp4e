@@ -98,6 +98,11 @@ public final class LSPImages {
 	public static final String IMG_VARIABLE = "IMG_VARIABLE"; //$NON-NLS-1$
 	public static final String IMG_CONSTANT = "IMG_CONSTANT"; //$NON-NLS-1$
 	public static final String IMG_OBJECT = "IMG_OBJECT"; //$NON-NLS-1$
+	public static final String IMG_LANGUAGE_SERVER = "IMG_LANGUAGE_SERVER"; //$NON-NLS-1$
+	public static final String IMG_STARTING = "IMG_STARTING"; //$NON-NLS-1$
+	public static final String IMG_STARTED = "IMG_STARTED"; //$NON-NLS-1$
+	public static final String IMG_STOPPING = "IMG_STOPPING"; //$NON-NLS-1$
+	public static final String IMG_STOPPED = "IMG_STOPPED"; //$NON-NLS-1$
 	public static final String IMG_TEXT = "IMG_TEXT"; //$NON-NLS-1$
 	public static final String IMG_NUMBER = "IMG_NUMBER"; //$NON-NLS-1$
 	public static final String IMG_BOOLEAN = "IMG_BOOLEAN"; //$NON-NLS-1$
@@ -188,6 +193,13 @@ public final class LSPImages {
 		declareRegistryImage(IMG_KEY, OBJECT + "key.svg"); //$NON-NLS-1$
 		declareRegistryImage(IMG_EVENT, OBJECT + "event.svg"); //$NON-NLS-1$
 		declareRegistryImage(IMG_OPERATOR, OBJECT + "operator.svg"); //$NON-NLS-1$
+
+		// Language server status icons
+		declareRegistryImage(IMG_LANGUAGE_SERVER, OBJECT + "server.gif"); //$NON-NLS-1$
+		declareRegistryImage(IMG_STARTING, OBJECT + "server_starting.svg"); //$NON-NLS-1$
+		declareRegistryImage(IMG_STARTED, OBJECT + "server_started.svg"); //$NON-NLS-1$
+		declareRegistryImage(IMG_STOPPING, OBJECT + "server_stopping.svg"); //$NON-NLS-1$
+		declareRegistryImage(IMG_STOPPED, OBJECT + "server_stopped.svg"); //$NON-NLS-1$
 
 		declareRegistryImage(IMG_TEXT, OBJECT + "text.svg"); //$NON-NLS-1$
 		declareRegistryImage(IMG_UNIT, OBJECT + "unit.svg"); //$NON-NLS-1$

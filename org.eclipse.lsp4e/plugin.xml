@@ -1334,6 +1334,13 @@
             id="org.eclipse.lsp4e.ui.languageServersView"
             name="%view.languageServers.name"
             restorable="true" />
+      <view
+            category="org.eclipse.lsp4e.views"
+            class="org.eclipse.lsp4e.ui.explorer.LanguageServerExplorerView"
+            icon="icons/full/obj16/server.gif"
+            id="org.eclipse.lsp4e.ui.explorer.LanguageServerExplorerView"
+            name="Language Servers Explorer"
+            restorable="true" />
    </extension>
 
 
