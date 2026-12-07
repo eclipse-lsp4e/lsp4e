@@ -35,6 +35,7 @@ import org.eclipse.lsp4e.ui.UI;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CLabel;
 import org.eclipse.swt.graphics.Image;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
@@ -80,25 +81,30 @@ public class InlineCompletionStatusWidgetTest extends AbstractTestWithProject {
 	public void disposeWidget() {
 		shell.dispose();
 		store.setToDefault(InlineCompletionPreferencePage.PREF_AUTOMATIC);
-		status.setState(INITIALIZING);
+		status.setState(NOT_APPLICABLE);
 	}
 
 	@Test
-	public void showsTheStateWhileThereIsSomethingToShow() {
-		assertFalse(label.getVisible(), "no server is known to have the capability");
+	public void showsTheState() {
+		assertTrue(label.getVisible(), "the progress of initializing is shown");
+		assertTrue(label.getToolTipText().contains("Initializing"), label.getToolTipText());
+		final Image initializing = label.getImage();
+		assertNotNull(initializing);
 
 		status.setState(READY_AUTOMATIC);
 		assertTrue(label.getVisible());
 		assertTrue(label.getToolTipText().contains("Ready (automatic)"), label.getToolTipText());
 		final Image ready = label.getImage();
 		assertNotNull(ready);
+		assertNotSame(initializing, ready);
 
 		status.setState(ERROR);
 		assertTrue(label.getToolTipText().contains("Error"), label.getToolTipText());
 		assertNotSame(ready, label.getImage());
 
 		status.setState(INITIALIZING);
-		assertFalse(label.getVisible());
+		assertTrue(label.getVisible());
+		assertSame(initializing, label.getImage());
 	}
 
 	@Test
@@ -110,6 +116,26 @@ public class InlineCompletionStatusWidgetTest extends AbstractTestWithProject {
 		} finally {
 			SwitchableEnablement.enabled = true;
 		}
+	}
+
+	@Test
+	public void isHiddenWhileNotApplicable() {
+		status.setState(NOT_APPLICABLE);
+		assertFalse(label.getVisible());
+		status.setState(READY_AUTOMATIC);
+		assertTrue(label.getVisible());
+	}
+
+	@Test
+	public void clickingSwitchesTheTriggerModeOnlyOnceReady() {
+		for (final InlineCompletionStatus.State state : List.of(NOT_APPLICABLE, INITIALIZING, ERROR)) {
+			status.setState(state);
+			click(1);
+			assertTrue(store.getBoolean(InlineCompletionPreferencePage.PREF_AUTOMATIC), "switched while " + state);
+		}
+		status.setState(FETCHING);
+		click(1);
+		assertFalse(store.getBoolean(InlineCompletionPreferencePage.PREF_AUTOMATIC), "not switched while fetching");
 	}
 
 	@Test
@@ -194,9 +220,26 @@ public class InlineCompletionStatusWidgetTest extends AbstractTestWithProject {
 		assertEquals(1, labels.size(), labels.toString());
 		final CLabel label = labels.get(0);
 		assertTrue(label.getVisible());
-		final int imageHeight = label.getImage().getBounds().height;
-		waitForAndAssertCondition(TIMEOUT, () -> assertTrue(label.getSize().y >= imageHeight,
-				"the icon is clipped: " + label.getSize() + " for an image of height " + imageHeight));
+		final Rectangle image = label.getImage().getBounds();
+		waitForAndAssertCondition(TIMEOUT,
+				() -> assertTrue(label.getSize().x >= image.width && label.getSize().y >= image.height,
+						"the icon is clipped: " + label.getSize() + " for an image of " + image));
+	}
+
+	@Test
+	public void isSizedForAnIconAlsoWhenCreatedWhileNotApplicable() {
+		status.setState(NOT_APPLICABLE);
+		final var other = new Shell(UI.getDisplay());
+		try {
+			other.setLayout(new FillLayout());
+			new InlineCompletionStatusWidget().fill(other);
+			final var hidden = (CLabel) other.getChildren()[0];
+			assertFalse(hidden.getVisible());
+			assertNotNull(hidden.getImage(), "the tool bar sizes the item for the image the label is created with");
+			assertTrue(hidden.computeSize(SWT.DEFAULT, SWT.DEFAULT).x >= hidden.getImage().getBounds().width);
+		} finally {
+			other.dispose();
+		}
 	}
 
 	private static void collectStatusLabels(Composite parent, List<CLabel> labels) {

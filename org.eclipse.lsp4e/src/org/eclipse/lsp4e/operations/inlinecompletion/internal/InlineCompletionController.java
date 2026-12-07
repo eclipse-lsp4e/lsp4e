@@ -263,6 +263,8 @@ public final class InlineCompletionController {
 	private boolean lastRequestFailed;
 	/** Whether a server for the document is known to have the capability. */
 	private boolean serverCapable;
+	/** Whether the servers of the document have answered whether they have the capability. */
+	private boolean serversChecked;
 	/**
 	 * Whether no server for the document is known to have the capability while one of them failed to start, and
 	 * so might be the one that has it.
@@ -328,6 +330,8 @@ public final class InlineCompletionController {
 		@Override
 		public void inputDocumentChanged(@Nullable IDocument oldInput, @Nullable IDocument newInput) {
 			setDocument(newInput);
+			refreshServerCapable();
+			publishStatus();
 		}
 	};
 
@@ -456,12 +460,12 @@ public final class InlineCompletionController {
 				: new CurrentCompletionInfo(info.uuid, shown.ghost().candidate().text());
 	}
 
-	/** Shows the status of the active editor: nothing can be requested in one without a controller. */
+	/** Shows the status of the active editor: inline completion does not apply to one without a controller. */
 	public static void publishActiveEditorStatus() {
 		final InlineCompletionController controller = PlatformUI.isWorkbenchRunning()
 				&& UI.getActiveTextViewer() instanceof ISourceViewer activeViewer ? get(activeViewer) : null;
 		if (controller == null) {
-			InlineCompletionStatus.getInstance().setState(InlineCompletionStatus.State.INITIALIZING);
+			InlineCompletionStatus.getInstance().setState(InlineCompletionStatus.State.NOT_APPLICABLE);
 		} else {
 			controller.refreshServerCapable();
 			controller.publishStatus();
@@ -497,6 +501,7 @@ public final class InlineCompletionController {
 			history.addOperationHistoryListener(historyListener);
 		}
 		refreshServerCapable();
+		publishStatus();
 	}
 
 	void uninstall() {
@@ -565,6 +570,11 @@ public final class InlineCompletionController {
 			endSession();
 		}
 		document = newDocument;
+		// the answers about the capability, and the failure of a request, were for the document before
+		serverCapable = false;
+		serverFailed = false;
+		serversChecked = false;
+		lastRequestFailed = false;
 		if (newDocument != null) {
 			newDocument.addDocumentListener(documentListener);
 		}
@@ -1031,16 +1041,27 @@ public final class InlineCompletionController {
 						.thenApply(capabilities -> capabilities != null
 								&& LSPEclipseUtils.hasCapability(capabilities.getInlineCompletionProvider())))
 				.stream().map(check -> check.handle(ServerCheck::of)).toList();
+		if (checks.isEmpty()) {
+			// answered already: applied at once, so that the progress is not shown in the meantime
+			applyServerChecks(List.of());
+			return;
+		}
 		CompletableFuture.allOf(checks.toArray(new CompletableFuture<?>[0])).thenRun(() -> {
 			final List<ServerCheck> results = checks.stream().map(CompletableFuture::join).toList();
 			display.asyncExec(() -> {
 				if (!disposed && document == doc) {
-					serverCapable = results.contains(ServerCheck.CAPABLE);
-					serverFailed = !serverCapable && results.contains(ServerCheck.FAILED);
-					publishStatus();
+					applyServerChecks(results);
 				}
 			});
 		});
+	}
+
+	/** Takes the answers of the servers of the document about the capability. To be called on the UI thread. */
+	private void applyServerChecks(List<ServerCheck> results) {
+		serverCapable = results.contains(ServerCheck.CAPABLE);
+		serverFailed = !serverCapable && results.contains(ServerCheck.FAILED);
+		serversChecked = true;
+		publishStatus();
 	}
 
 	/** The outcome of checking one server of the document for the capability. */
@@ -1064,12 +1085,18 @@ public final class InlineCompletionController {
 		}
 		final PendingRequest inFlight = pending;
 		final InlineCompletionStatus.State state;
-		if (inFlight != null && inFlight.reachedServer) {
+		if (document == null) {
+			// nothing to check the servers for, so nothing is pending either
+			state = InlineCompletionStatus.State.NOT_APPLICABLE;
+		} else if (inFlight != null && inFlight.reachedServer) {
 			state = InlineCompletionStatus.State.FETCHING;
 		} else if (lastRequestFailed || serverFailed) {
 			state = InlineCompletionStatus.State.ERROR;
+		} else if (serverCapable) {
+			state = InlineCompletionStatus.State.ready();
 		} else {
-			state = serverCapable ? InlineCompletionStatus.State.ready() : InlineCompletionStatus.State.INITIALIZING;
+			state = serversChecked ? InlineCompletionStatus.State.NOT_APPLICABLE
+					: InlineCompletionStatus.State.INITIALIZING;
 		}
 		InlineCompletionStatus.getInstance().setState(state);
 	}

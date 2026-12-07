@@ -85,12 +85,24 @@ public class InlineCompletionStatusTest extends AbstractTestWithProject {
 	}
 
 	@Test
-	public void aServerWithoutTheCapabilityStaysInitializing(MockLanguageServerFactory factory) throws Exception {
+	public void initializingUntilTheServersHaveAnswered(MockLanguageServerFactory factory) throws Exception {
+		factory.withCapabilities(InlineCompletionTest::capabilities);
+		// the server answers the initialize request late, so that whether it has the capability is not known
+		factory.withConfiguration((index, server) -> server.setTimeToProceedQueries(2_000));
+		final var viewer = (ISourceViewer) TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "hello\n"));
+		waitForAndAssertCondition(TIMEOUT, () -> InlineCompletionController.get(viewer) != null);
+		waitForStatus(INITIALIZING);
+		waitForStatus(READY_AUTOMATIC);
+	}
+
+	@Test
+	public void aServerWithoutTheCapabilityIsNotApplicable(MockLanguageServerFactory factory) throws Exception {
 		factory.withCapabilities(MockLanguageServer::defaultServerCapabilities);
 		final ISourceViewer viewer = openEditor(TestUtils.createUniqueTestFile(project, "hello\n"));
+		waitForStatus(NOT_APPLICABLE);
 		controller(viewer).trigger();
 		processEvents(300);
-		assertEquals(INITIALIZING, status.getState());
+		assertEquals(NOT_APPLICABLE, status.getState());
 	}
 
 	@Test
@@ -159,9 +171,9 @@ public class InlineCompletionStatusTest extends AbstractTestWithProject {
 			definition.setUserEnabled(false);
 			LanguageServiceAccessor.disableLanguageServerContentType(definition);
 			InlineCompletionController.publishActiveEditorStatus();
-			waitForStatus(INITIALIZING);
+			waitForStatus(NOT_APPLICABLE);
 			processEvents(300);
-			assertEquals(INITIALIZING, status.getState());
+			assertEquals(NOT_APPLICABLE, status.getState());
 		} finally {
 			definition.setUserEnabled(enabled);
 			if (enabled) {
@@ -202,7 +214,7 @@ public class InlineCompletionStatusTest extends AbstractTestWithProject {
 		open(factory, items());
 		waitForStatus(READY_AUTOMATIC);
 		UI.getActivePage().closeEditor(UI.getActivePage().getActiveEditor(), false);
-		waitForStatus(INITIALIZING);
+		waitForStatus(NOT_APPLICABLE);
 	}
 
 	@Test
