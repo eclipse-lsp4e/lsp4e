@@ -26,6 +26,7 @@ import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.CLabel;
 import org.eclipse.swt.events.MouseAdapter;
 import org.eclipse.swt.events.MouseEvent;
+import org.eclipse.swt.graphics.Image;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -39,9 +40,11 @@ import org.eclipse.ui.handlers.IHandlerService;
 import org.eclipse.ui.menus.WorkbenchWindowControlContribution;
 
 /**
- * Shows the {@link InlineCompletionStatus} in the status bar of a workbench window, while there is
- * anything to show: inline completion is enabled and the active editor has a server with the
- * capability. Clicking it switches between the trigger modes, and its context menu offers the rest.
+ * Shows the {@link InlineCompletionStatus} in the status bar of a workbench window, while inline
+ * completion is enabled and applies to the active editor. While the servers of the editor have not
+ * answered whether they have the capability, it shows the progress of initializing. Clicking it
+ * switches between the trigger modes once inline completion is ready, and its context menu offers
+ * the rest.
  */
 public class InlineCompletionStatusWidget extends WorkbenchWindowControlContribution {
 
@@ -81,7 +84,9 @@ public class InlineCompletionStatusWidget extends WorkbenchWindowControlContribu
 		control.addMouseListener(new MouseAdapter() {
 			@Override
 			public void mouseUp(MouseEvent event) {
-				if (event.button == 1) {
+				final InlineCompletionStatus.State state = InlineCompletionStatus.getInstance().getState();
+				// switching while nothing can be requested would change the mode without any visible sign
+				if (event.button == 1 && (state.isReady() || state == InlineCompletionStatus.State.FETCHING)) {
 					InlineCompletionHandlers.toggleTriggerMode();
 				}
 			}
@@ -187,7 +192,7 @@ public class InlineCompletionStatusWidget extends WorkbenchWindowControlContribu
 			return;
 		}
 		final InlineCompletionStatus.State state = InlineCompletionStatus.getInstance().getState();
-		control.setVisible(state != InlineCompletionStatus.State.INITIALIZING
+		control.setVisible(state != InlineCompletionStatus.State.NOT_APPLICABLE
 				&& InlineCompletionExtensions.getInstance().isEnabled());
 		control.setToolTipText(state.getTooltip());
 		final InlineCompletionStatusSpinner current = spinner;
@@ -201,7 +206,10 @@ public class InlineCompletionStatusWidget extends WorkbenchWindowControlContribu
 			if (current != null) {
 				current.stop();
 			}
-			control.setImage(state.getImage());
+			// keeps an image while hidden too: the tool bar sizes the item for the image the label has when it is
+			// created, and does not resize it when one is set later
+			final Image image = state.getImage();
+			control.setImage(image != null ? image : InlineCompletionStatus.State.INITIALIZING.getImage());
 		}
 	}
 }

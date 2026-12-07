@@ -115,6 +115,7 @@ public final class Messages extends NLS {
 	public static String TH_diplay_hint;
 	public static String TH_cannot_find_file;
 	public static String occurrences;
+	public static String InlineCompletion_status_not_applicable;
 	public static String InlineCompletion_status_initializing;
 	public static String InlineCompletion_status_ready_automatic;
 	public static String InlineCompletion_status_ready_manual;

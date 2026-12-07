@@ -24,8 +24,10 @@ import org.eclipse.ui.ISharedImages;
 
 /**
  * The status of inline completion shown to the user. The inline completion
- * engine sets it from the language servers: {@link State#INITIALIZING} until a
- * server for the document advertises {@code inlineCompletionProvider},
+ * engine sets it from the language servers: {@link State#NOT_APPLICABLE} while
+ * the active editor has no inline completion or none of its servers advertises
+ * {@code inlineCompletionProvider}, {@link State#INITIALIZING} until its servers
+ * have answered whether they do,
  * {@link State#READY_AUTOMATIC} or {@link State#READY_MANUAL} once one does, {@link State#FETCHING} while a
  * {@code textDocument/inlineCompletion} request is in flight and
  * {@link State#ERROR} when a request fails, until the next one succeeds, or when no server for the document
@@ -37,6 +39,8 @@ public final class InlineCompletionStatus {
 	 * The states of inline completion.
 	 */
 	public enum State {
+		/** Inline completion does not apply to the active editor, so there is nothing to show. */
+		NOT_APPLICABLE(Messages.InlineCompletion_status_not_applicable),
 		INITIALIZING(Messages.InlineCompletion_status_initializing),
 		/** Ready, with requests sent automatically while typing. */
 		READY_AUTOMATIC(Messages.InlineCompletion_status_ready_automatic),
@@ -78,6 +82,7 @@ public final class InlineCompletionStatus {
 		 */
 		public @Nullable Image getImage() {
 			return switch (this) {
+			case NOT_APPLICABLE -> null;
 			case INITIALIZING -> LSPImages.getImage(LSPImages.IMG_INLINE_COMPLETION_PROGRESS);
 			case READY_AUTOMATIC -> LSPImages.getImage(LSPImages.IMG_INLINE_COMPLETION_AUTOMATIC);
 			case READY_MANUAL -> LSPImages.getImage(LSPImages.IMG_INLINE_COMPLETION_MANUAL);
@@ -92,7 +97,7 @@ public final class InlineCompletionStatus {
 		static final InlineCompletionStatus INSTANCE = new InlineCompletionStatus();
 	}
 
-	private volatile State state = State.INITIALIZING;
+	private volatile State state = State.NOT_APPLICABLE;
 	private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 
 	private InlineCompletionStatus() {
