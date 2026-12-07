@@ -28,7 +28,8 @@ import org.eclipse.ui.ISharedImages;
  * server for the document advertises {@code inlineCompletionProvider},
  * {@link State#READY_AUTOMATIC} or {@link State#READY_MANUAL} once one does, {@link State#FETCHING} while a
  * {@code textDocument/inlineCompletion} request is in flight and
- * {@link State#ERROR} when a request fails, until the next one succeeds.
+ * {@link State#ERROR} when a request fails, until the next one succeeds, or when no server for the document
+ * has the capability while one of them failed to start, such as one that cannot be connected to.
  */
 public final class InlineCompletionStatus {
 

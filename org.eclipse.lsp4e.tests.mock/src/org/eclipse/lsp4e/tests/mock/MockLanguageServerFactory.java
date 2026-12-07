@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 import org.eclipse.lsp4j.ServerCapabilities;
@@ -36,6 +37,8 @@ public class MockLanguageServerFactory {
 	};
 
 	private Supplier<ServerCapabilities> capabilities = MockLanguageServer::defaultServerCapabilities;
+
+	private volatile IntPredicate failToStart = start -> false;
 
 	private final List<MockLanguageServer> launchedServers = new CopyOnWriteArrayList<>();
 
@@ -95,6 +98,22 @@ public class MockLanguageServerFactory {
 	 */
 	public void withCapabilities(Supplier<ServerCapabilities> capabilities) {
 		this.capabilities = capabilities;
+	}
+
+	/**
+	 * Makes starting the connection to a server fail, like a server that cannot be
+	 * connected to, for the starts the given predicate accepts. Starts are counted
+	 * from 0, in the order the connections start, and restarts count as starts.
+	 */
+	public void failToStart(IntPredicate start) {
+		this.failToStart = start;
+	}
+
+	/**
+	 * Whether the start with the given index fails.
+	 */
+	public boolean isFailingToStart(int start) {
+		return failToStart.test(start);
 	}
 
 	/**

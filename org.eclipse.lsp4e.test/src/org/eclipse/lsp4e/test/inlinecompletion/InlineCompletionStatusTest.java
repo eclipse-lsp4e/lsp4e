@@ -22,7 +22,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
+import org.eclipse.core.resources.IFile;
 import org.eclipse.jface.text.source.ISourceViewer;
+import org.eclipse.lsp4e.ContentTypeToLanguageServerDefinition;
+import org.eclipse.lsp4e.LanguageServerWrapper;
+import org.eclipse.lsp4e.LanguageServiceAccessor;
+import org.eclipse.lsp4e.operations.inlinecompletion.internal.InlineCompletionController;
 import org.eclipse.lsp4e.operations.inlinecompletion.internal.InlineCompletionStatus;
 import org.eclipse.lsp4e.test.utils.AbstractTestWithProject;
 import org.eclipse.lsp4e.test.utils.TestUtils;
@@ -103,6 +108,68 @@ public class InlineCompletionStatusTest extends AbstractTestWithProject {
 		waitForStatus(FETCHING);
 		replies.complete(null);
 		waitForStatus(READY_AUTOMATIC);
+	}
+
+	@Test
+	public void aServerThatFailsToStartIsAnErrorUntilItStarts(MockLanguageServerFactory factory) throws Exception {
+		factory.withCapabilities(InlineCompletionTest::capabilities);
+		factory.failToStart(start -> true);
+		final IFile file = TestUtils.createUniqueTestFile(project, "hello\n");
+		final var viewer = (ISourceViewer) TestUtils.openTextViewer(file);
+		waitForAndAssertCondition(TIMEOUT, () -> InlineCompletionController.get(viewer) != null);
+		viewer.getTextWidget().forceFocus();
+		waitForStatus(ERROR);
+
+		factory.failToStart(start -> false);
+		LanguageServiceAccessor.getLSWrappers(file, null).forEach(LanguageServerWrapper::restart);
+		InlineCompletionController.publishActiveEditorStatus();
+		waitForStatus(READY_AUTOMATIC);
+	}
+
+	@Test
+	public void aServerThatFailsToStartDoesNotHideAnotherWithTheCapability(MockLanguageServerFactory factory)
+			throws Exception {
+		factory.withCapabilities(InlineCompletionTest::capabilities);
+		factory.failToStart(start -> start == 0);
+		openEditor(TestUtils.createUniqueTestFile(project, "lsptmultils", "hello\n"));
+		waitForStatus(READY_AUTOMATIC);
+		processEvents(300);
+		assertEquals(READY_AUTOMATIC, status.getState());
+	}
+
+	@Test
+	public void aServerThatFailsToStartIsAnErrorWhenNoOtherHasTheCapability(MockLanguageServerFactory factory)
+			throws Exception {
+		factory.failToStart(start -> start == 0);
+		openEditor(TestUtils.createUniqueTestFile(project, "lsptmultils", "hello\n"));
+		waitForStatus(ERROR);
+	}
+
+	@Test
+	public void noServerLeftIsNoError(MockLanguageServerFactory factory) throws Exception {
+		factory.withCapabilities(InlineCompletionTest::capabilities);
+		final ContentTypeToLanguageServerDefinition definition = TestUtils.getDisabledLS();
+		final boolean enabled = definition.isEnabled(null);
+		definition.setUserEnabled(true);
+		LanguageServiceAccessor.enableLanguageServerContentType(definition, TestUtils.getEditors());
+		try {
+			openEditor(TestUtils.createUniqueTestFile(project, "lspt-disabled", "hello\n"));
+			waitForStatus(READY_AUTOMATIC);
+
+			definition.setUserEnabled(false);
+			LanguageServiceAccessor.disableLanguageServerContentType(definition);
+			InlineCompletionController.publishActiveEditorStatus();
+			waitForStatus(INITIALIZING);
+			processEvents(300);
+			assertEquals(INITIALIZING, status.getState());
+		} finally {
+			definition.setUserEnabled(enabled);
+			if (enabled) {
+				LanguageServiceAccessor.enableLanguageServerContentType(definition, TestUtils.getEditors());
+			} else {
+				LanguageServiceAccessor.disableLanguageServerContentType(definition);
+			}
+		}
 	}
 
 	@Test
