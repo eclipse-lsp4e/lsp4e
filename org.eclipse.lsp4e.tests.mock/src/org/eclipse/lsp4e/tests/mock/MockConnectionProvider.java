@@ -68,8 +68,11 @@ public class MockConnectionProvider implements StreamConnectionProvider {
 
 	@Override
 	public void start() throws IOException {
+		final int start = owner.connectionProviderStartCounter.getAndIncrement();
+		if (owner.isFailingToStart(start)) {
+			throw new IOException("mock connection refused");
+		}
 		started = true;
-		owner.connectionProviderStartCounter.incrementAndGet();
 
 		Pipe serverOutputToClientInput = Pipe.open();
 		Pipe clientOutputToServerInput = Pipe.open();

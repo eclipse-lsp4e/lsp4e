@@ -263,6 +263,11 @@ public final class InlineCompletionController {
 	private boolean lastRequestFailed;
 	/** Whether a server for the document is known to have the capability. */
 	private boolean serverCapable;
+	/**
+	 * Whether no server for the document is known to have the capability while one of them failed to start, and
+	 * so might be the one that has it.
+	 */
+	private boolean serverFailed;
 	private boolean requestedAlternatives;
 
 	private int caretBeforeChange;
@@ -844,6 +849,7 @@ public final class InlineCompletionController {
 
 	private void requestReachedServer(PendingRequest request) {
 		serverCapable = true;
+		serverFailed = false;
 		request.reachedServer = true;
 		publishStatus();
 	}
@@ -1010,20 +1016,45 @@ public final class InlineCompletionController {
 
 	// ---- status --------------------------------------------------------------------------------------
 
-	/** Finds out, without blocking, whether a server for the document has the capability. */
+	/**
+	 * Finds out, without blocking, whether a server for the document has the capability, and whether one that
+	 * might have it failed to start. A server that cannot be started does not keep the others from being found.
+	 */
 	private void refreshServerCapable() {
 		final IDocument doc = document;
 		if (doc == null) {
 			return;
 		}
-		LanguageServers.forDocument(doc).withCapability(ServerCapabilities::getInlineCompletionProvider)
-				.collectAll((wrapper, server) -> CompletableFuture.completedFuture(Boolean.TRUE))
-				.thenAccept(servers -> display.asyncExec(() -> {
-					if (!disposed && document == doc) {
-						serverCapable = !servers.isEmpty();
-						publishStatus();
-					}
-				}));
+		final URI uri = LSPEclipseUtils.toUri(doc);
+		final List<CompletableFuture<ServerCheck>> checks = LanguageServers.forDocument(doc)
+				.computeAll((wrapper, server) -> wrapper.getServerCapabilitiesAsync(uri)
+						.thenApply(capabilities -> capabilities != null
+								&& LSPEclipseUtils.hasCapability(capabilities.getInlineCompletionProvider())))
+				.stream().map(check -> check.handle(ServerCheck::of)).toList();
+		CompletableFuture.allOf(checks.toArray(new CompletableFuture<?>[0])).thenRun(() -> {
+			final List<ServerCheck> results = checks.stream().map(CompletableFuture::join).toList();
+			display.asyncExec(() -> {
+				if (!disposed && document == doc) {
+					serverCapable = results.contains(ServerCheck.CAPABLE);
+					serverFailed = !serverCapable && results.contains(ServerCheck.FAILED);
+					publishStatus();
+				}
+			});
+		});
+	}
+
+	/** The outcome of checking one server of the document for the capability. */
+	private enum ServerCheck {
+		CAPABLE, NOT_CAPABLE,
+		/** The server failed to start, or stopped right after, so whether it has the capability is unknown. */
+		FAILED;
+
+		static ServerCheck of(@Nullable Boolean capable, @Nullable Throwable error) {
+			if (error != null || capable == null) {
+				return FAILED;
+			}
+			return capable ? CAPABLE : NOT_CAPABLE;
+		}
 	}
 
 	/** Shows the status of this editor, if it is the active one. */
@@ -1035,7 +1066,7 @@ public final class InlineCompletionController {
 		final InlineCompletionStatus.State state;
 		if (inFlight != null && inFlight.reachedServer) {
 			state = InlineCompletionStatus.State.FETCHING;
-		} else if (lastRequestFailed) {
+		} else if (lastRequestFailed || serverFailed) {
 			state = InlineCompletionStatus.State.ERROR;
 		} else {
 			state = serverCapable ? InlineCompletionStatus.State.ready() : InlineCompletionStatus.State.INITIALIZING;
