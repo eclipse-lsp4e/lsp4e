@@ -56,4 +56,10 @@
    <bundle id="org.commonmark.ext-gfm-tables">
      <category name="deps"/>
    </bundle>
+   <bundle id="com.google.guava">
+     <category name="deps"/>
+   </bundle>
+   <bundle id="com.google.guava.failureaccess">
+     <category name="deps"/>
+   </bundle>
 </site>
