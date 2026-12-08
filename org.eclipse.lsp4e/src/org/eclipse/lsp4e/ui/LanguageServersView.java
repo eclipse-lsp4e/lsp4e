@@ -57,7 +57,7 @@ import org.eclipse.ui.part.ViewPart;
 
 public class LanguageServersView extends ViewPart {
 
-	public static final String ID = "org.eclipse.lsp4e.ui.LanguageServersView"; //$NON-NLS-1$
+	public static final String ID = "org.eclipse.lsp4e.ui.languageServersView"; //$NON-NLS-1$
 
 	private static final String EMPTY = ""; //$NON-NLS-1$
 	private static final String NOT_AVAILABLE = "n/a"; //$NON-NLS-1$
