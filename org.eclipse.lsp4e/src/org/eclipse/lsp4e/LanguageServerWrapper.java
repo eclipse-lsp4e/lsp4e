@@ -39,6 +39,7 @@ import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -256,6 +257,11 @@ public class LanguageServerWrapper {
 
 	private @Nullable CompletableFuture<@Nullable Void> initializeFuture;
 
+	private static final CopyOnWriteArrayList<LanguageServerStateListener> STATE_LISTENERS = new CopyOnWriteArrayList<>();
+	/** The state last notified to the {@link #STATE_LISTENERS}, guarded by {@code this}. */
+	private LanguageServerState publishedState = LanguageServerState.STOPPED;
+	/** Delivers the state notifications one after the other, guarded by {@code this}. */
+	private CompletableFuture<@Nullable Void> stateNotifications = CompletableFuture.completedFuture(null);
 	private volatile @Nullable InitializeResult initializeResult;
 	private volatile @Nullable ServerInfo serverInfo;
 
@@ -516,6 +522,8 @@ public class LanguageServerWrapper {
 						initFuture.completeExceptionally(new ExecutionException(
 								"Unexpected language server termination: " + getFullErrorStream(), launchException)); //$NON-NLS-1$
 					}
+					// a server that terminates after it was initialized has failed too
+					publishState();
 				}, cleaner);
 				return initFuture;
 			}).thenAccept(res -> {
@@ -564,11 +572,14 @@ public class LanguageServerWrapper {
 			currentInitializeFuture.thenRunAsync(() -> {
 				processErrorStream(castNonNull(workingContext.lspStreamProvider), l -> LanguageServerPlugin.getDefault().getLog().error(l), e -> {throw new UncheckedIOException(e);});
 			}, errorProcessor);
+			// asynchronously, as the thread completing it may be the one of a stage holding the lock of the context
+			currentInitializeFuture.whenCompleteAsync((result, error) -> publishState());
 
 			if (!currentInitializeFuture.isCompletedExceptionally()) {
 				job.schedule();
 			}
 		}
+		publishState();
 	}
 
 	private void markInitializationProgress(LanguageServerContext context) {
@@ -725,6 +736,69 @@ public class LanguageServerWrapper {
 		return this.initializeFuture != null && this.initializeFuture.isCompletedExceptionally();
 	}
 
+	/**
+	 * Returns the lifecycle state of the language server, without starting it.
+	 *
+	 * @return the state at present
+	 * @see #addStateListener(LanguageServerStateListener)
+	 * @since 0.21.0
+	 */
+	public synchronized LanguageServerState getState() {
+		final var initFuture = initializeFuture;
+		if (initFuture == null) {
+			return LanguageServerState.STOPPED;
+		}
+		if (!initFuture.isDone()) {
+			return LanguageServerState.STARTING;
+		}
+		// initialized, and the connection was not stopped: a connection that is not active terminated by itself
+		return initFuture.isCompletedExceptionally() || !isActive() ? LanguageServerState.FAILED
+				: LanguageServerState.RUNNING;
+	}
+
+	/**
+	 * Adds a listener notified when the {@link LanguageServerState} of any language server changes. Adding a listener
+	 * that is already added has no effect.
+	 *
+	 * @param listener
+	 *            the listener
+	 * @since 0.21.0
+	 */
+	public static void addStateListener(LanguageServerStateListener listener) {
+		STATE_LISTENERS.addIfAbsent(listener);
+	}
+
+	/**
+	 * Removes a listener added with {@link #addStateListener(LanguageServerStateListener)}.
+	 *
+	 * @param listener
+	 *            the listener
+	 * @since 0.21.0
+	 */
+	public static void removeStateListener(LanguageServerStateListener listener) {
+		STATE_LISTENERS.remove(listener);
+	}
+
+	/** Notifies the state listeners if the state changed since the last notification. */
+	private synchronized void publishState() {
+		final LanguageServerState oldState = publishedState;
+		final LanguageServerState newState = getState();
+		if (oldState == newState) {
+			return;
+		}
+		publishedState = newState;
+		stateNotifications = stateNotifications.thenRunAsync(() -> {
+			for (final LanguageServerStateListener stateListener : STATE_LISTENERS) {
+				try {
+					stateListener.stateChanged(this, oldState, newState);
+				} catch (RuntimeException e) {
+					// a failing listener neither keeps the others nor the later notifications from being delivered
+					LanguageServerPlugin.logError(e);
+				}
+			}
+		});
+	}
+
 	private void removeStopTimerTask() {
 		synchronized (timer) {
 			if (stopTimerTask != null) {
@@ -771,6 +845,7 @@ public class LanguageServerWrapper {
 		contextToStop.cancelled.set(true);
 
 		shutdown(contextToStop);
+		publishState();
 	}
 
 	private void shutdown(LanguageServerContext workingContext) {

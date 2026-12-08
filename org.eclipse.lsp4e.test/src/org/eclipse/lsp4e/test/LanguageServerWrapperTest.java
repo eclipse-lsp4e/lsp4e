@@ -18,8 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +31,8 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jdt.annotation.NonNull;
+import org.eclipse.lsp4e.LanguageServerState;
+import org.eclipse.lsp4e.LanguageServerStateListener;
 import org.eclipse.lsp4e.LanguageServerWrapper;
 import org.eclipse.lsp4e.LanguageServiceAccessor;
 import org.eclipse.lsp4e.test.utils.AbstractTestWithProject;
@@ -35,16 +40,23 @@ import org.eclipse.lsp4e.test.utils.TestUtils;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServer;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServerFactory;
 import org.eclipse.ui.IEditorPart;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 public class LanguageServerWrapperTest extends AbstractTestWithProject {
 
 	private IProject project2;
+	private final List<LanguageServerStateListener> stateListeners = new ArrayList<>();
 
 	@BeforeEach
 	public void setUp() throws Exception {
 		project2 = TestUtils.createProject("LanguageServerWrapperTestProject2" + System.currentTimeMillis());
+	}
+
+	@AfterEach
+	public void removeStateListeners() {
+		stateListeners.forEach(LanguageServerWrapper::removeStateListener);
 	}
 
 	@Test
@@ -71,6 +83,80 @@ public class LanguageServerWrapperTest extends AbstractTestWithProject {
 
 		TestUtils.closeEditor(editor1, false);
 		TestUtils.closeEditor(editor2, false);
+	}
+
+	@Test
+	public void testStateFollowsStartAndStop() throws Exception {
+		final List<String> transitions = recordTransitions();
+		final LanguageServerWrapper wrapper = wrapperOf(TestUtils.createFile(project, "shouldUseExtension.lspt", ""));
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.RUNNING);
+		wrapper.stop();
+		assertEquals(LanguageServerState.STOPPED, wrapper.getState());
+		wrapper.start();
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.RUNNING);
+
+		waitForAndAssertCondition(5_000, () -> assertEquals(List.of("STOPPED->STARTING", "STARTING->RUNNING",
+				"RUNNING->STOPPED", "STOPPED->STARTING", "STARTING->RUNNING"), transitions));
+	}
+
+	@Test
+	public void testStateOfAFailedStartAndOfATermination(MockLanguageServerFactory factory) throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			if (idx == 0) {
+				throw new IllegalStateException("launch failed");
+			}
+		});
+		final List<String> transitions = recordTransitions();
+		final LanguageServerWrapper wrapper = wrapperOf(TestUtils.createFile(project, "shouldUseExtension.lspt", ""));
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.FAILED);
+		assertTrue(wrapper.startupFailed());
+
+		wrapper.restart();
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.RUNNING);
+
+		// the server terminates without being stopped
+		factory.getServer().exit();
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.FAILED);
+		assertFalse(wrapper.isActive());
+
+		waitForAndAssertCondition(5_000, () -> assertEquals(List.of("STOPPED->STARTING", "STARTING->FAILED",
+				"FAILED->STARTING", "STARTING->RUNNING", "RUNNING->FAILED"), transitions));
+	}
+
+	@Test
+	public void testAFailingStateListenerDoesNotKeepOthersFromBeingNotified() throws Exception {
+		addStateListener((wrapper, oldState, newState) -> {
+			throw new IllegalStateException("failing listener");
+		});
+		final List<String> transitions = recordTransitions();
+		wrapperOf(TestUtils.createFile(project, "shouldUseExtension.lspt", ""));
+		waitForAndAssertCondition(5_000,
+				() -> assertEquals(List.of("STOPPED->STARTING", "STARTING->RUNNING"), transitions));
+	}
+
+	private void addStateListener(LanguageServerStateListener listener) {
+		stateListeners.add(listener);
+		LanguageServerWrapper.addStateListener(listener);
+	}
+
+	/**
+	 * Records the state transitions of the servers of the project of the test. Call it before the servers are looked
+	 * up, as that starts them.
+	 */
+	private List<String> recordTransitions() {
+		final var transitions = new CopyOnWriteArrayList<String>();
+		addStateListener((wrapper, oldState, newState) -> {
+			if (project.equals(wrapper.initialProject)) {
+				transitions.add(oldState + "->" + newState);
+			}
+		});
+		return transitions;
+	}
+
+	private static LanguageServerWrapper wrapperOf(IFile file) {
+		final Collection<LanguageServerWrapper> wrappers = LanguageServiceAccessor.getLSWrappers(file, request -> true);
+		assertEquals(1, wrappers.size());
+		return wrappers.iterator().next();
 	}
 
 	/**
