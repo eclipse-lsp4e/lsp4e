@@ -14,16 +14,14 @@ package org.eclipse.lsp4e.ui;
 import static org.eclipse.lsp4e.internal.NullSafetyHelper.lateNonNull;
 
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
-import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.IStatus;
-import org.eclipse.core.runtime.Status;
-import org.eclipse.core.runtime.jobs.Job;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jface.viewers.ArrayContentProvider;
 import org.eclipse.jface.viewers.ColumnLabelProvider;
@@ -32,6 +30,8 @@ import org.eclipse.jface.viewers.TableViewerColumn;
 import org.eclipse.jface.viewers.Viewer;
 import org.eclipse.jface.viewers.ViewerCell;
 import org.eclipse.jface.viewers.ViewerComparator;
+import org.eclipse.lsp4e.LanguageServerState;
+import org.eclipse.lsp4e.LanguageServerStateListener;
 import org.eclipse.lsp4e.LanguageServerWrapper;
 import org.eclipse.lsp4e.LanguageServiceAccessor;
 import org.eclipse.swt.SWT;
@@ -61,9 +61,29 @@ public class LanguageServersView extends ViewPart {
 
 	private static final String EMPTY = ""; //$NON-NLS-1$
 	private static final String NOT_AVAILABLE = "n/a"; //$NON-NLS-1$
+	/** The states of the servers shown, which can be terminated. */
+	private static final Set<LanguageServerState> SHOWN_STATES = EnumSet.of(LanguageServerState.STARTING,
+			LanguageServerState.RUNNING);
 
 	private TableViewer viewer = lateNonNull();
-	private @Nullable Job viewerRefreshJob;
+	/**
+	 * The servers notified as starting or running, as a server can be notified before it is one of the started
+	 * servers. Accessed on the UI thread.
+	 */
+	private final Set<LanguageServerWrapper> notifiedWrappers = new LinkedHashSet<>();
+	/** Shows the servers that are starting or running, as their states change. */
+	private final LanguageServerStateListener stateListener = (wrapper, oldState, newState) -> UI.getDisplay()
+			.asyncExec(() -> {
+				if (viewer.getControl().isDisposed()) {
+					return;
+				}
+				if (SHOWN_STATES.contains(newState)) {
+					notifiedWrappers.add(wrapper);
+				} else {
+					notifiedWrappers.remove(wrapper);
+				}
+				updateViewerInput();
+			});
 	private final Map<LanguageServerWrapper, ToolBar> actionButtons = new HashMap<>();
 	private final List<ColumnLabelProvider> columnLabelProviders = new ArrayList<>();
 
@@ -246,14 +266,13 @@ public class LanguageServersView extends ViewPart {
 
 		initContextMenu();
 
-		scheduleRefreshJob();
+		LanguageServerWrapper.addStateListener(stateListener);
+		updateViewerInput();
 	}
 
 	@Override
 	public void dispose() {
-		final var viewerRefreshJob = this.viewerRefreshJob;
-		if (viewerRefreshJob != null)
-			viewerRefreshJob.cancel();
+		LanguageServerWrapper.removeStateListener(stateListener);
 		super.dispose();
 	}
 
@@ -324,54 +343,41 @@ public class LanguageServersView extends ViewPart {
 		cursor.setFocus();
 	}
 
-	private void scheduleRefreshJob() {
-		final var viewerRefreshJob = this.viewerRefreshJob = new Job("Refresh Language Server Processes view") { //$NON-NLS-1$
-			@Override
-			protected IStatus run(IProgressMonitor monitor) {
-				if (getSite().getPage().isPartVisible(LanguageServersView.this)) {
-					updateViewerInput();
-				}
-				schedule(2_000);
-				return Status.OK_STATUS;
-			}
-		};
-		viewerRefreshJob.setPriority(Job.DECORATE);
-		viewerRefreshJob.setSystem(true);
-		viewerRefreshJob.schedule();
-	}
-
 	@Override
 	public void setFocus() {
 		viewer.getControl().setFocus();
 	}
 
+	/**
+	 * Shows the servers that are starting or running, rebuilding the table also when they are the same, as the
+	 * process of a server is known only once it runs. To be called on the UI thread.
+	 */
 	private void updateViewerInput() {
-		final var currentElements = (Object[]) viewer.getInput();
-		final var newElements = LanguageServiceAccessor.getStartedWrappers(capability -> true, true).toArray();
-		if (!Arrays.equals(currentElements, newElements)) {
-			UI.getDisplay().execute(() -> {
-				actionButtons.values().forEach(Widget::dispose);
-				actionButtons.clear();
+		final var candidates = new LinkedHashSet<LanguageServerWrapper>(
+				LanguageServiceAccessor.getStartedWrappers(null, false));
+		candidates.addAll(notifiedWrappers);
+		final var newElements = candidates.stream().filter(wrapper -> SHOWN_STATES.contains(wrapper.getState()))
+				.toArray();
+		actionButtons.values().forEach(Widget::dispose);
+		actionButtons.clear();
 
-				final var table = viewer.getTable();
+		final var table = viewer.getTable();
 
-				// save TableCursor position
-				int selectedRow = Math.max(0, table.getSelectionIndex());
-				int selectedCol = 1;
-				final var cursor = this.tableCursor;
-				if (cursor != null) {
-					selectedCol = cursor.getColumn();
-				}
-
-				viewer.setInput(newElements);
-				initTableCursor();
-
-				// restore TableCursor position
-				if (table.getSelectionIndex() > -1) {
-					selectedRow = table.getSelectionIndex();
-				}
-				selectCell(selectedRow, selectedCol);
-			});
+		// save TableCursor position
+		int selectedRow = Math.max(0, table.getSelectionIndex());
+		int selectedCol = 1;
+		final var cursor = this.tableCursor;
+		if (cursor != null) {
+			selectedCol = cursor.getColumn();
 		}
+
+		viewer.setInput(newElements);
+		initTableCursor();
+
+		// restore TableCursor position
+		if (table.getSelectionIndex() > -1) {
+			selectedRow = table.getSelectionIndex();
+		}
+		selectCell(selectedRow, selectedCol);
 	}
 }
