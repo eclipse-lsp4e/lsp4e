@@ -28,7 +28,7 @@ pipeline {
 
 		// https://github.com/eclipse-cbi/jiro/wiki/Tools-(JDK,-Maven,-Ant)#eclipse-temurin
 		// https://eclipse.dev/cbi/jiro/Tools/#eclipse-temurin
-		jdk 'temurin-jdk21-latest'
+		jdk 'temurin-jdk25-latest'
 	}
 
 	stages {
