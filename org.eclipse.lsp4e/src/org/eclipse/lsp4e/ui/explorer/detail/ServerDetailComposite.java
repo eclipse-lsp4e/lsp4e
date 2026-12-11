@@ -92,7 +92,7 @@ public class ServerDetailComposite extends Composite {
 	}
 
 	/** Switches from the placeholder to the real traces view once trace gets enabled (never back). */
-	private void showTracesIfEnabled() {
+	public void showTracesIfEnabled() {
 		if (tracesStack.topControl != traces && isTraceEnabled()) {
 			tracesStack.topControl = traces;
 			tracesPage.layout();

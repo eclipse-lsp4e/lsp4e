@@ -21,11 +21,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.eclipse.lsp4e.ServerTrace;
 import org.eclipse.lsp4j.jsonrpc.JsonRpcException;
-import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.MessageIssueException;
-import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler;
-import org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage;
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage;
@@ -41,17 +38,13 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage;
  */
 public class TracingMessageConsumer {
 
-	private static MessageJsonHandler toStringInstance;
-	private static java.lang.reflect.Field tracingMessageConsumerField;
+	private static final MessageJsonHandler TO_STRING_INSTANCE = new MessageJsonHandler(Collections.emptyMap(),
+			gsonBuilder -> gsonBuilder.setPrettyPrinting());
 
 	private final Map<String, RequestMetadata> sentRequests;
 	private final Map<String, RequestMetadata> receivedRequests;
 	private final Clock clock;
 	private final DateTimeFormatter dateTimeFormatter;
-
-	private enum MessageDirection {
-		sending, receiving, unkwown
-	}
 
 	public TracingMessageConsumer() {
 		this.sentRequests = new ConcurrentHashMap<>();
@@ -65,53 +58,20 @@ public class TracingMessageConsumer {
 	 * configuration of JSON-RPC messages enhanced with the pretty printing option.
 	 */
 	public static String toJsonString(Object object) {
-		if (toStringInstance == null) {
-			toStringInstance = new MessageJsonHandler(Collections.emptyMap(), gsonBuilder -> {
-				// JSONUtils.configureCompatibilityAdapters(gsonBuilder);
-				gsonBuilder.setPrettyPrinting();
-			});
-		}
-		return toStringInstance.getGson().toJson(object);
+		return TO_STRING_INSTANCE.getGson().toJson(object);
 	}
 
 	/**
-	 * Constructs a log string for a given {@link Message}. The type of the
-	 * {@link MessageConsumer} determines if we're sending or receiving a message.
-	 * The type of the @{link Message} determines if it is a request, response, or
+	 * Constructs a log string for a given {@link Message}.
+	 * The type of the {@link Message} determines if it is a request, response, or
 	 * notification.
 	 */
-	public String log(Message message, MessageConsumer messageConsumer, ServerTrace serverTrace)
+	public String log(Message message, boolean sending, ServerTrace serverTrace)
 			throws MessageIssueException, JsonRpcException {
 		final Instant now = clock.instant();
 		final String date = dateTimeFormatter.format(now);
-		MessageDirection direction = getMessageDirection(messageConsumer);
-		if (direction == MessageDirection.sending) {
-			return consumeMessageSending(message, now, date, serverTrace);
-		} else if (direction == MessageDirection.receiving) {
-			return consumeMessageReceiving(message, now, date, serverTrace);
-		} else {
-			return String.format("Unknown MessageConsumer type: %s", messageConsumer); //$NON-NLS-1$
-		}
-	}
-
-	private MessageDirection getMessageDirection(MessageConsumer messageConsumer) {
-		if (messageConsumer instanceof StreamMessageConsumer) {
-			return MessageDirection.sending;
-		} else if (messageConsumer instanceof RemoteEndpoint) {
-			return MessageDirection.receiving;
-		} else if (messageConsumer instanceof org.eclipse.lsp4j.jsonrpc.TracingMessageConsumer t) {
-			try {
-				if (tracingMessageConsumerField == null) {
-					tracingMessageConsumerField = org.eclipse.lsp4j.jsonrpc.TracingMessageConsumer.class.getDeclaredField("messageConsumer"); //$NON-NLS-1$
-					tracingMessageConsumerField.setAccessible(true);
-				}
-				MessageConsumer innerMessageConsumer = (MessageConsumer) tracingMessageConsumerField.get(t);
-				return getMessageDirection(innerMessageConsumer);
-			} catch (NoSuchFieldException | IllegalAccessException e) {
-				return MessageDirection.unkwown;
-			}
-		}
-		return MessageDirection.unkwown;
+		return sending ? consumeMessageSending(message, now, date, serverTrace)
+				: consumeMessageReceiving(message, now, date, serverTrace);
 	}
 
 	private String consumeMessageSending(Message message, Instant now, String date, ServerTrace serverTrace) {

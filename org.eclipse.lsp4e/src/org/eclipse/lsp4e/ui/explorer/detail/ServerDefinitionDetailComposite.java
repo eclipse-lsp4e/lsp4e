@@ -43,8 +43,12 @@ public class ServerDefinitionDetailComposite extends Composite {
 	/** Id of the platform's "General &gt; Content Types" preference page. */
 	private static final String CONTENT_TYPES_PREFERENCE_PAGE_ID = "org.eclipse.ui.preferencePages.ContentTypes"; //$NON-NLS-1$
 
+	private final LanguageServerDefinition definition;
+	private Combo traceLevelCombo;
+
 	public ServerDefinitionDetailComposite(Composite parent, LanguageServerDefinition definition) {
 		super(parent, SWT.NONE);
+		this.definition = definition;
 		GridLayoutFactory.swtDefaults().numColumns(2).applyTo(this);
 
 		addRow(Messages.explorer_def_label, definition.label);
@@ -125,14 +129,14 @@ public class ServerDefinitionDetailComposite extends Composite {
 		label.setToolTipText(Messages.explorer_info_traceLevelTooltip);
 		GridDataFactory.swtDefaults().align(SWT.LEFT, SWT.CENTER).applyTo(label);
 
-		Combo combo = new Combo(this, SWT.READ_ONLY | SWT.DROP_DOWN);
-		combo.setToolTipText(Messages.explorer_info_traceLevelTooltip);
+		traceLevelCombo = new Combo(this, SWT.READ_ONLY | SWT.DROP_DOWN);
+		traceLevelCombo.setToolTipText(Messages.explorer_info_traceLevelTooltip);
 		for (ServerTrace trace : ServerTrace.values()) {
-			combo.add(trace.name());
+			traceLevelCombo.add(trace.name());
 		}
-		combo.select(TraceManager.getInstance().getTraceLevel(definition.id).ordinal());
-		combo.addListener(SWT.Selection, e -> {
-			ServerTrace selected = ServerTrace.values()[combo.getSelectionIndex()];
+		refreshTraceLevel();
+		traceLevelCombo.addListener(SWT.Selection, e -> {
+			ServerTrace selected = ServerTrace.values()[traceLevelCombo.getSelectionIndex()];
 			TraceManager.getInstance().setTraceLevel(definition.id, selected);
 			for (LanguageServerWrapper wrapper : LanguageServiceAccessor.getStartedWrappers(null, false)) {
 				if (wrapper.serverDefinition.equals(definition)) {
@@ -140,7 +144,14 @@ public class ServerDefinitionDetailComposite extends Composite {
 				}
 			}
 		});
-		GridDataFactory.swtDefaults().align(SWT.LEFT, SWT.CENTER).applyTo(combo);
+		GridDataFactory.swtDefaults().align(SWT.LEFT, SWT.CENTER).applyTo(traceLevelCombo);
+	}
+
+	/** Synchronizes the trace level combo with {@link TraceManager} (e.g. after enabling trace from a tab). */
+	public void refreshTraceLevel() {
+		if (!traceLevelCombo.isDisposed()) {
+			traceLevelCombo.select(TraceManager.getInstance().getTraceLevel(definition.id).ordinal());
+		}
 	}
 
 	private void addRow(String label, String value) {

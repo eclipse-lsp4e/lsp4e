@@ -189,6 +189,7 @@ public class LanguageServerExplorerView extends ViewPart {
 			created.loadHistory();
 			detail = created;
 		}
+		detail.showTracesIfEnabled();
 		currentDetail = detail;
 		detailLayout.topControl = detail;
 		detailArea.layout();
@@ -198,6 +199,7 @@ public class LanguageServerExplorerView extends ViewPart {
 	private void showDefinitionDetailFor(LanguageServerDefinition definition) {
 		ServerDefinitionDetailComposite detail = definitionDetails.computeIfAbsent(definition,
 				d -> new ServerDefinitionDetailComposite(detailArea, d));
+		detail.refreshTraceLevel();
 		currentDetail = null;
 		detailLayout.topControl = detail;
 		detailArea.layout();

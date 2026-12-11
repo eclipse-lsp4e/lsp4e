@@ -1333,7 +1333,7 @@
             class="org.eclipse.lsp4e.ui.explorer.LanguageServerExplorerView"
             icon="icons/full/obj16/server.svg"
             id="org.eclipse.lsp4e.ui.languageServersView"
-            name="Language Servers Explorer"
+            name="%view.languageServers.name"
             restorable="true" />
    </extension>
 
