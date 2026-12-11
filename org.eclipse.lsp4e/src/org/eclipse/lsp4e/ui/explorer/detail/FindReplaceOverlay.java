@@ -161,14 +161,19 @@ public class FindReplaceOverlay extends Composite {
 
 		caseButton = createToggle(toolbar, "Aa", Messages.explorer_find_matchCase); //$NON-NLS-1$
 		wordButton = createToggle(toolbar, "Ab", Messages.explorer_find_matchWholeWord); //$NON-NLS-1$
-		regexButton = createToggle(toolbar, ".*", Messages.explorer_find_useRegex); //$NON-NLS-1$
-		// whole word and regex cannot be combined: FindReplaceDocumentAdapter.find() asserts against it
+		// whole word and regex cannot be combined: FindReplaceDocumentAdapter.find() asserts against it.
+		// Update wordButton before navigate() runs so recount() never observes both enabled.
+		regexButton = new ToolItem(toolbar, SWT.CHECK);
+		regexButton.setText(".*"); //$NON-NLS-1$
+		regexButton.setToolTipText(Messages.explorer_find_useRegex);
 		regexButton.addListener(SWT.Selection, e -> {
 			boolean useRegex = regexButton.getSelection();
 			if (useRegex) {
 				wordButton.setSelection(false);
 			}
 			wordButton.setEnabled(!useRegex);
+			dirty = true;
+			navigate(true, true);
 		});
 	}
 
@@ -246,12 +251,14 @@ public class FindReplaceOverlay extends Composite {
 		}
 		int[] offsets = new int[64];
 		int[] lengths = new int[64];
+		boolean caseSensitive = caseButton.getSelection();
+		boolean useRegex = regexButton.getSelection();
+		boolean wholeWord = !useRegex && wordButton.getSelection();
 		try {
 			FindReplaceDocumentAdapter adapter = new FindReplaceDocumentAdapter(document);
 			int offset = 0;
 			while (offset < document.getLength()) {
-				IRegion match = adapter.find(offset, query, true, caseButton.getSelection(), wordButton.getSelection(),
-						regexButton.getSelection());
+				IRegion match = adapter.find(offset, query, true, caseSensitive, wholeWord, useRegex);
 				if (match == null) {
 					break;
 				}

@@ -13,11 +13,15 @@ package org.eclipse.lsp4e.test;
 
 import static org.eclipse.lsp4e.test.utils.TestUtils.waitForAndAssertCondition;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Collection;
 
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jface.text.Document;
+import org.eclipse.jface.text.TextViewer;
 import org.eclipse.lsp4e.LanguageServerState;
 import org.eclipse.lsp4e.LanguageServerWrapper;
 import org.eclipse.lsp4e.LanguageServiceAccessor;
@@ -26,6 +30,14 @@ import org.eclipse.lsp4e.test.utils.TestUtils;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServerFactory;
 import org.eclipse.lsp4e.ui.UI;
 import org.eclipse.lsp4e.ui.explorer.LanguageServerExplorerView;
+import org.eclipse.lsp4e.ui.explorer.detail.FindReplaceOverlay;
+import org.eclipse.swt.SWT;
+import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.widgets.Control;
+import org.eclipse.swt.widgets.Event;
+import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.ToolBar;
+import org.eclipse.swt.widgets.ToolItem;
 import org.eclipse.swt.widgets.Tree;
 import org.eclipse.swt.widgets.TreeItem;
 import org.eclipse.ui.IViewPart;
@@ -62,6 +74,47 @@ public class LanguageServerExplorerViewTest extends AbstractTestWithProject {
 		} finally {
 			UI.getActivePage().hideView(view);
 		}
+	}
+
+	@Test
+	public void enablingRegexAfterWholeWordInFindOverlayDoesNotFail() {
+		final Shell shell = new Shell(UI.getDisplay());
+		try {
+			shell.setLayout(new GridLayout(1, false));
+			final TextViewer viewer = new TextViewer(shell, SWT.NONE);
+			viewer.setDocument(new Document("foo bar foobar"));
+			final FindReplaceOverlay overlay = new FindReplaceOverlay(shell, viewer);
+			overlay.open("foo");
+
+			final ToolItem wordButton = findToolItem(overlay, "Ab");
+			final ToolItem regexButton = findToolItem(overlay, ".*");
+			assertNotNull(wordButton);
+			assertNotNull(regexButton);
+
+			wordButton.setSelection(true);
+			wordButton.notifyListeners(SWT.Selection, new Event());
+			assertTrue(wordButton.getSelection());
+
+			regexButton.setSelection(true);
+			regexButton.notifyListeners(SWT.Selection, new Event());
+			assertFalse(wordButton.getSelection());
+			assertFalse(wordButton.isEnabled());
+		} finally {
+			shell.dispose();
+		}
+	}
+
+	private static @Nullable ToolItem findToolItem(FindReplaceOverlay overlay, String text) {
+		for (final Control child : overlay.getChildren()) {
+			if (child instanceof ToolBar toolBar) {
+				for (final ToolItem item : toolBar.getItems()) {
+					if (text.equals(item.getText())) {
+						return item;
+					}
+				}
+			}
+		}
+		return null;
 	}
 
 	/** @return the tree item's text for the instance of {@code wrapper}, or an empty string if not shown yet */

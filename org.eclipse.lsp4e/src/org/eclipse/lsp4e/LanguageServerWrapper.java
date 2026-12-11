@@ -47,6 +47,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -96,7 +97,6 @@ import org.eclipse.lsp4e.server.ProcessStreamConnectionProvider;
 import org.eclipse.lsp4e.server.StreamConnectionProvider;
 import org.eclipse.lsp4e.ui.Messages;
 import org.eclipse.lsp4e.ui.explorer.traces.TraceManager;
-import org.eclipse.lsp4e.ui.explorer.traces.TracingMessageConsumer;
 import org.eclipse.lsp4j.ClientCapabilities;
 import org.eclipse.lsp4j.ClientInfo;
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams;
@@ -120,6 +120,8 @@ import org.eclipse.lsp4j.WorkspaceFolder;
 import org.eclipse.lsp4j.WorkspaceFoldersChangeEvent;
 import org.eclipse.lsp4j.jsonrpc.Launcher;
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer;
+import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint;
+import org.eclipse.lsp4j.jsonrpc.json.StreamMessageConsumer;
 import org.eclipse.lsp4j.jsonrpc.messages.Message;
 import org.eclipse.lsp4j.services.LanguageClient;
 import org.eclipse.lsp4j.services.LanguageServer;
@@ -465,6 +467,7 @@ public class LanguageServerWrapper {
 			// a restart overrides a stop still in progress on the previous context: let its close() complete
 			// without reporting STOPPED once it does
 			stopping = false;
+			TraceManager.getInstance().resetTracingConsumer(this);
 			startRequestedAtMillis = System.currentTimeMillis();
 			startedAtMillis = -1;
 			final URI rootURI = getRootURI();
@@ -502,14 +505,21 @@ public class LanguageServerWrapper {
 						initParams.setRootPath(rootURI.getPath());
 					}
 
-					UnaryOperator<MessageConsumer> wrapper = consumer -> message -> {
-						logMessage(message, consumer);
-						consumer.consume(message);
-						final var lspStreamProvider = workingContext.lspStreamProvider;
-						final var languageServer = workingContext.languageServer;
-						if (lspStreamProvider != null && isActive() && languageServer != null) {
-							lspStreamProvider.handleMessage(message, languageServer, rootURI);
-						}
+					final AtomicInteger wrappedCount = new AtomicInteger();
+					UnaryOperator<MessageConsumer> wrapper = consumer -> {
+						// Launcher.Builder wraps the outgoing stream before constructing RemoteEndpoint,
+						// then wraps RemoteEndpoint for incoming messages.
+						final boolean sending = consumer instanceof StreamMessageConsumer
+								|| (!(consumer instanceof RemoteEndpoint) && wrappedCount.getAndIncrement() == 0);
+						return message -> {
+							logMessage(message, sending);
+							consumer.consume(message);
+							final var lspStreamProvider = workingContext.lspStreamProvider;
+							final var languageServer = workingContext.languageServer;
+							if (lspStreamProvider != null && isActive() && languageServer != null) {
+								lspStreamProvider.handleMessage(message, languageServer, rootURI);
+							}
+						};
 					};
 					initParams.setWorkspaceFolders(getRelevantWorkspaceFolders());
 					final var lspStreamProvider = castNonNull(workingContext.lspStreamProvider);
@@ -764,7 +774,7 @@ public class LanguageServerWrapper {
 			&& Boolean.TRUE.equals(serverCapabilities.getWorkspace().getWorkspaceFolders().getSupported());
 	}
 
-	private void logMessage(Message message, MessageConsumer consumer) {
+	private void logMessage(Message message, boolean sending) {
 		if (LanguageServerPlugin.DEBUG) {
 			LanguageServerPlugin.logInfo(message.getClass().getSimpleName() + '\n' + message);
 		}
@@ -772,8 +782,8 @@ public class LanguageServerWrapper {
 		// tied to this particular instance/connection.
 		ServerTrace traceLevel = TraceManager.getInstance().getTraceLevel(serverDefinition.id);
 		if (traceLevel != ServerTrace.off) {
-			TracingMessageConsumer tracingConsumer = TraceManager.getInstance().getTracingConsumer(this);
-			String traceString = tracingConsumer.log(message, consumer, traceLevel);
+			var tracingConsumer = TraceManager.getInstance().getTracingConsumer(this);
+			String traceString = tracingConsumer.log(message, sending, traceLevel);
 			if (traceString != null) {
 				TraceManager.getInstance().addTrace(this, traceString);
 			}
@@ -919,6 +929,7 @@ public class LanguageServerWrapper {
 		context = new LanguageServerContext();
 		contextToStop.cancelled.set(true);
 		stoppingContext = contextToStop;
+		TraceManager.getInstance().resetTracingConsumer(this);
 
 		shutdown(contextToStop);
 		publishState();
