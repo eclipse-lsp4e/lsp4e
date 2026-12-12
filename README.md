@@ -45,6 +45,17 @@ At the moment, it provides regular JFace/Platform Text classes for:
 
 Support for the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) includes usual debug operations (breakpoints, step forward, step into, view variable value, evaluate expression, change variable value...) in the [Eclipse Platform Debug](https://www.eclipse.org/eclipse/debug/) framework and its related UI components.
 
+### Language Server Explorer
+
+The *Language Server Explorer* view lists all registered/running language servers with their live state (starting, started, stopping, stopped) and lets you start/stop them in one click. Selecting a server shows its logs, traces and errors.
+
+![Language Server Explorer](documentation/images/language-server-explorer.png)
+
+It is handy for:
+* **Language Server integrators**, to check their server behaves as expected while wiring it into Eclipse.
+* **End users**, to report issues by copying the LSP traces straight from the view.
+* **LSP4E contributors**, to inspect server state live, e.g. after a stop/restart.
+
 ## Examples
 
 Examples of integration contain:
