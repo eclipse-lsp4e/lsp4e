@@ -794,6 +794,26 @@ public class IncompleteCompletionTest extends AbstractCompletionTest {
 	}
 
 	/**
+	 * A contiguous substring of length 2 or more still matches mid-word in an
+	 * incomplete list (for example, "ln" matches "println"), consistent with
+	 * complete lists.
+	 */
+	@Test
+	public void testFilterMatchesContiguousSubstringMidWord(MockLanguageServerFactory factory) throws CoreException {
+		final var replacedRange = new Range(new Position(0, 0), new Position(0, 2));
+		final var items = List.of(createCompletionItem("println", CompletionItemKind.Function, replacedRange),
+				createCompletionItem("pub(crate)", CompletionItemKind.Keyword, replacedRange));
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(new CompletionList(true, items));
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "ln"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("println"), displayStrings(proposals));
+	}
+
+	/**
 	 * The same rules apply to an item that gets its text edit from the edit range
 	 * in the item defaults of the list.
 	 */
@@ -916,6 +936,53 @@ public class IncompleteCompletionTest extends AbstractCompletionTest {
 		factory.getServer().setCompletionList(newWordList());
 		proposals = contentAssistProcessor.computeCompletionProposals(viewer, 3);
 		assertEquals(List.of("pub(crate)"), displayStrings(proposals));
+	}
+
+	/**
+	 * Replacing a backward selection ending at the cursor changes document length
+	 * and cursor offset by the same delta, yet it is a new completion context
+	 * because the text before the previous cursor changed.
+	 */
+	@Test
+	public void testProposalsForNewWordWhenSelectionReplacedEndingAtCursor(MockLanguageServerFactory factory)
+			throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(nameList());
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+
+		// Replace "a" ([1, 2)) with ", " -> "n, " (length +1, offset +1)
+		factory.getServer().setCompletionList(newWordList());
+		viewer.getDocument().replace(1, 1, ", ");
+		proposals = contentAssistProcessor.computeCompletionProposals(viewer, 3);
+		assertEquals(List.of("pub(crate)"), displayStrings(proposals));
+	}
+
+	/**
+	 * An edit earlier in the document that shifts the cursor by the same delta as
+	 * the document length change is a new completion context.
+	 */
+	@Test
+	public void testProposalsForNewWordWhenInsertedBeforeCursor(MockLanguageServerFactory factory) throws Exception {
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(nameList());
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "na"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("name"), displayStrings(proposals));
+
+		// Insert "  " before "na" -> "  na" (length +2, offset +2)
+		factory.getServer().setCompletionList(new CompletionList(true, List.of(createCompletionItem("name",
+				CompletionItemKind.Field, new Range(new Position(0, 2), new Position(0, 4))))));
+		viewer.getDocument().replace(0, 0, "  ");
+		proposals = contentAssistProcessor.computeCompletionProposals(viewer, 4);
+		assertEquals(List.of("name"), displayStrings(proposals));
 	}
 
 	/**
