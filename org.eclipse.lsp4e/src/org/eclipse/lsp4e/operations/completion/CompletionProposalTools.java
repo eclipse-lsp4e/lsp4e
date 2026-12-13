@@ -84,17 +84,22 @@ public final class CompletionProposalTools {
 	}
 
 	/**
-	 * Like {@link #isSubstringFoundOrderedInString(String, String)}, but the first
-	 * character of {@code subString} must be at the start of a word of
-	 * {@code string}: at its start, at or after a character that is not a letter or
-	 * a digit, or at an upper case letter. Without this rule, a struct field
-	 * "user" matches "pub(super)" (u, s, e, r in this order), and the popup offers
-	 * "pub(super)" while you type the field name. Examples: "na" and "user" are not
-	 * found in "pub(crate)" and "pub(super)", "cr" is found in "pub(crate)", "b" is
-	 * found in "AB", ".b" is found in "a.b".
+	 * Like {@link #isSubstringFoundOrderedInString(String, String)}, but for
+	 * non-contiguous matches (or single characters) the first character of
+	 * {@code subString} must be at the start of a word of {@code string}: at its
+	 * start, at or after a character that is not a letter or a digit, or at an
+	 * upper case letter. Contiguous substrings of length 2 or more match anywhere
+	 * (for example, "ln" is found in "println"), while scattered mid-word
+	 * subsequences do not (for example, "user" is not found in "pub(super)").
+	 * Examples: "na" and "user" are not found in "pub(crate)" and "pub(super)",
+	 * "ln" is found in "println", "cr" is found in "pub(crate)", "b" is found in
+	 * "AB", ".b" is found in "a.b".
 	 */
 	static boolean isFoundFromWordStart(String subString, String string) {
 		if (subString.isEmpty()) {
+			return true;
+		}
+		if (subString.length() >= 2 && string.toLowerCase().contains(subString.toLowerCase())) {
 			return true;
 		}
 		final char first = Character.toLowerCase(subString.charAt(0));

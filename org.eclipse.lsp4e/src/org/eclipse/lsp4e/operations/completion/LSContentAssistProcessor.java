@@ -33,7 +33,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.jdt.annotation.Nullable;
@@ -89,6 +88,8 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 	private volatile char[] contextTriggerChars = NO_CHARS;
 	private final boolean incompleteAsCompletionItem;
 
+	private static final int CONTEXT_PREFIX_LENGTH = 64;
+
 	/**
 	 * The last incomplete completion list of a content assist session.
 	 *
@@ -96,8 +97,41 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 	 *                       is not kept in memory
 	 * @param offset         the cursor offset of the list
 	 * @param documentLength the length of the document at that offset
+	 * @param prefixStart    the start offset of {@code prefix}
+	 * @param prefix         up to {@link #CONTEXT_PREFIX_LENGTH} characters of the
+	 *                       document immediately before {@code offset}
 	 */
-	private record IncompleteList(WeakReference<IDocument> document, int offset, int documentLength) {
+	private record IncompleteList(WeakReference<IDocument> document, int offset, int documentLength, int prefixStart,
+			String prefix) {
+
+		static @Nullable IncompleteList capture(IDocument document, int offset, int documentLength) {
+			int prefixStart = Math.max(0, offset - CONTEXT_PREFIX_LENGTH);
+			try {
+				String prefix = document.get(prefixStart, offset - prefixStart);
+				return new IncompleteList(new WeakReference<>(document), offset, documentLength, prefixStart, prefix);
+			} catch (BadLocationException e) {
+				return null;
+			}
+		}
+
+		boolean continuesAt(IDocument currentDocument, int currentOffset, int currentDocumentLength) {
+			if (document.get() != currentDocument) {
+				return false;
+			}
+			if (currentDocumentLength - documentLength != currentOffset - offset) {
+				return false;
+			}
+			int sharedEnd = Math.min(offset, currentOffset);
+			if (sharedEnd < prefixStart) {
+				return false;
+			}
+			try {
+				String currentPrefix = currentDocument.get(prefixStart, sharedEnd - prefixStart);
+				return prefix.regionMatches(0, currentPrefix, 0, sharedEnd - prefixStart);
+			} catch (BadLocationException e) {
+				return false;
+			}
+		}
 	}
 
 	/**
@@ -114,7 +148,7 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 	 * Changes when a session starts or ends, in the UI thread, also while a
 	 * computation runs
 	 */
-	private final AtomicInteger session = new AtomicInteger();
+	private int session;
 	/**
 	 * The content assistants with the {@link #sessionListener}. A processor can be
 	 * used in more than one viewer. Weak references, so that a closed editor is not
@@ -194,17 +228,20 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 		final boolean sessionsTracked = listenToContentAssistSessions(viewer);
 		// Before the request: the user can type more while the server computes
 		final int documentLength = document.getLength();
+		final @Nullable IncompleteList currentList = sessionsTracked
+				? IncompleteList.capture(document, offset, documentLength)
+				: null;
 		final IncompleteList previousList;
 		final int sessionAtStart;
 		synchronized (sessionLock) {
 			previousList = incompleteList;
-			sessionAtStart = session.get();
+			sessionAtStart = session;
 		}
 		// The previous list is for the same word only if the document changed at the
 		// cursor and nowhere else. A replaced selection or an edit before the cursor
 		// makes a new completion context.
-		final int previousIncompleteListOffset = previousList != null && previousList.document().get() == document
-				&& documentLength - previousList.documentLength() == offset - previousList.offset()
+		final int previousIncompleteListOffset = previousList != null
+				&& previousList.continuesAt(document, offset, documentLength)
 						? previousList.offset()
 						: -1;
 
@@ -282,12 +319,11 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 			completeProposals.removeIf(proposal -> proposal.getItem().getTextEdit() != null
 					&& proposal.getBestOffset() > previousIncompleteListOffset);
 		}
-		if (sessionsTracked && anyIncomplete.get() && !completeProposals.isEmpty()) {
-			final var list = new IncompleteList(new WeakReference<>(document), offset, documentLength);
+		if (currentList != null && anyIncomplete.get() && !completeProposals.isEmpty()) {
 			synchronized (sessionLock) {
 				// After the end of the session, the list belongs to no session
-				if (session.get() == sessionAtStart) {
-					incompleteList = list;
+				if (session == sessionAtStart) {
+					incompleteList = currentList;
 				}
 			}
 		}
@@ -327,7 +363,7 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 
 	private void newSession() {
 		synchronized (sessionLock) {
-			session.incrementAndGet();
+			session++;
 			incompleteList = null;
 		}
 	}
