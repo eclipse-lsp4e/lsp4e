@@ -35,10 +35,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
+import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -302,6 +304,7 @@ public class LanguageServerWrapper {
 
 	private boolean initiallySupportsWorkspaceFolders = false;
 	private final IResourceChangeListener workspaceFolderUpdater = new WorkspaceFolderListener();
+	private final ProjectRelocationListener projectRelocationListener = new ProjectRelocationListener();
 
 	/** Set when a startup attempt begins, reset to -1 by each new one; see {@link #getStartupDurationMillis()}. */
 	private volatile long startRequestedAtMillis = -1;
@@ -458,7 +461,10 @@ public class LanguageServerWrapper {
 				return;
 			} else {
 				for (Entry<URI, DocumentContentSynchronizer> entry : this.connectedDocuments.entrySet()) {
-					filesToReconnect.put(entry.getKey(), entry.getValue().getDocument());
+					final IDocument document = entry.getValue().getDocument();
+					// the project of the document may have been relocated since it was connected
+					final URI currentUri = LSPEclipseUtils.toUri(document);
+					filesToReconnect.put(currentUri != null ? currentUri : entry.getKey(), document);
 				}
 				stop();
 			}
@@ -584,6 +590,7 @@ public class LanguageServerWrapper {
 				synchronized (workingContext) {
 					markInitializationProgress(workingContext);
 					FileBuffers.getTextFileBufferManager().addFileBufferListener(fileBufferListener);
+					projectRelocationListener.install();
 					// Register a workspace-level fallback listener to catch resource events for
 					// files not backed by buffers, if enabled for this server
 					if (resourceFallbackEnabled) {
@@ -946,6 +953,8 @@ public class LanguageServerWrapper {
 
 		ResourcesPlugin.getWorkspace().removeResourceChangeListener(workspaceFolderUpdater);
 		ResourcesPlugin.getWorkspace().removeResourceChangeListener(watchedFilesListener);
+		ResourcesPlugin.getWorkspace().removeResourceChangeListener(projectRelocationListener);
+		projectRelocationListener.knownLocations.clear();
 
 		CompletableFuture.runAsync(workingContext::close);
 
@@ -1575,7 +1584,7 @@ public class LanguageServerWrapper {
 										&& isValid(wsFolder)) {
 							wsFolderEvent.getRemoved().add(wsFolder);
 						}
-						// TODO: handle renamed/moved (on filesystem)
+						// relocated projects are handled by ProjectRelocationListener
 					}
 					return delta.getResource().getType() == IResource.ROOT;
 				});
@@ -1647,6 +1656,120 @@ public class LanguageServerWrapper {
 			return wsFolder != null && wsFolder.getUri() != null && !wsFolder.getUri().isEmpty();
 		}
 
+	}
+
+	/**
+	 * Detects projects whose location changed while the project itself stayed the same, e.g. because it was
+	 * switched to another Git worktree, and announces the new location to the language server.
+	 */
+	private final class ProjectRelocationListener implements IResourceChangeListener {
+
+		private record ProjectLocation(URI uri, WorkspaceFolder folder) {
+		}
+
+		private final Map<IProject, ProjectLocation> knownLocations = new ConcurrentHashMap<>();
+
+		void install() {
+			knownLocations.clear();
+			for (final IProject project : ResourcesPlugin.getWorkspace().getRoot().getProjects()) {
+				updateLocation(project);
+			}
+			ResourcesPlugin.getWorkspace().addResourceChangeListener(this, IResourceChangeEvent.POST_CHANGE);
+		}
+
+		@Override
+		public void resourceChanged(final IResourceChangeEvent event) {
+			final IResourceDelta rootDelta = event.getDelta();
+			if (rootDelta == null) {
+				return;
+			}
+			final var relocated = new HashMap<IProject, WorkspaceFolder>();
+			for (final IResourceDelta delta : rootDelta.getAffectedChildren()) {
+				if (delta.getResource() instanceof IProject project) {
+					final WorkspaceFolder oldFolder = updateLocation(project);
+					if (oldFolder != null) {
+						relocated.put(project, oldFolder);
+					}
+				}
+			}
+			if (!relocated.isEmpty()) {
+				CompletableFuture.runAsync(() -> projectsRelocated(relocated)).exceptionally(ex -> {
+					LanguageServerPlugin.logError(ex);
+					return null;
+				});
+			}
+		}
+
+		/** @return the previous workspace folder of the project if its location changed, {@code null} otherwise */
+		private @Nullable WorkspaceFolder updateLocation(final IProject project) {
+			final URI uri = project.getLocationURI();
+			if (uri == null) {
+				knownLocations.remove(project);
+				return null;
+			}
+			final ProjectLocation known = knownLocations.get(project);
+			if (known != null && known.uri().equals(uri)) {
+				return null;
+			}
+			knownLocations.put(project, new ProjectLocation(uri, LSPEclipseUtils.toWorkspaceFolder(project)));
+			return known != null ? known.folder() : null;
+		}
+	}
+
+	private void projectsRelocated(final Map<IProject, WorkspaceFolder> oldFolders) {
+		final LanguageServer currentServer = context.languageServer;
+		if (currentServer == null || !isActive()) {
+			return;
+		}
+		if (supportsWorkspaceFolderCapability()) {
+			final var relevantFolders = getRelevantWorkspaceFolders();
+			final var event = new WorkspaceFoldersChangeEvent();
+			oldFolders.forEach((project, oldFolder) -> {
+				event.getRemoved().add(oldFolder);
+				final WorkspaceFolder newFolder = LSPEclipseUtils.toWorkspaceFolder(project);
+				if (project.isAccessible() && relevantFolders.contains(newFolder)) {
+					event.getAdded().add(newFolder);
+				}
+			});
+			currentServer.getWorkspaceService().didChangeWorkspaceFolders(new DidChangeWorkspaceFoldersParams(event));
+		} else if (initialProject != null && oldFolders.containsKey(initialProject)) {
+			// the root URI can only be changed by initializing the server again
+			restart();
+			return;
+		}
+		reconnectRelocatedDocuments(oldFolders.keySet());
+	}
+
+	/** Closes the connected documents of the given projects under their old URI and opens them under the current one. */
+	private void reconnectRelocatedDocuments(final Set<IProject> projects) {
+		final var relocated = new HashMap<URI, DocumentContentSynchronizer>();
+		synchronized (connectedDocuments) {
+			for (final var entry : List.copyOf(connectedDocuments.entrySet())) {
+				final IDocument document = entry.getValue().getDocument();
+				final IFile file = LSPEclipseUtils.getFile(document);
+				final URI newUri = LSPEclipseUtils.toUri(document);
+				if (file != null && projects.contains(file.getProject()) && newUri != null
+						&& !newUri.equals(entry.getKey())) {
+					connectedDocuments.remove(entry.getKey());
+					relocated.put(newUri, entry.getValue());
+				}
+			}
+		}
+		if (relocated.isEmpty()) {
+			return;
+		}
+		// not using disconnect(URI): it would release the file buffer and stop a server left without documents
+		relocated.values().forEach(synchronizer -> {
+			synchronizer.getDocument().removePrenotifiedDocumentListener(synchronizer);
+			synchronizer.documentClosed();
+		});
+		// sent through the dispatcher so that every didClose precedes the didOpen notifications
+		sendNotification(ls -> {
+			// connect() would start a server that was stopped in the meantime
+			if (isActive()) {
+				relocated.forEach((uri, synchronizer) -> connect(uri, synchronizer.getDocument()));
+			}
+		});
 	}
 
 	/**
