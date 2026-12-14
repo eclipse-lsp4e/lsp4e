@@ -320,12 +320,7 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 					&& proposal.getBestOffset() > previousIncompleteListOffset);
 		}
 		if (currentList != null && anyIncomplete.get() && !completeProposals.isEmpty()) {
-			synchronized (sessionLock) {
-				// After the end of the session, the list belongs to no session
-				if (session == sessionAtStart) {
-					incompleteList = currentList;
-				}
-			}
+			setIncompleteListIfSameSession(sessionAtStart, currentList);
 		}
 		completeProposals.sort(proposalComparator);
 		final ICompletionProposal incompleteProposal = createIncompleteProposal(offset, anyIncomplete.get());
@@ -359,6 +354,15 @@ public class LSContentAssistProcessor implements IContentAssistProcessor {
 			contentAssistant.addCompletionListener(sessionListener);
 		}
 		return true;
+	}
+
+	private void setIncompleteListIfSameSession(int sessionAtStart, IncompleteList list) {
+		synchronized (sessionLock) {
+			// After the end of the session, the list belongs to no session
+			if (session == sessionAtStart) {
+				incompleteList = list;
+			}
+		}
 	}
 
 	private void newSession() {

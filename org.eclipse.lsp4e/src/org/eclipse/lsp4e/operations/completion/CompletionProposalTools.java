@@ -84,22 +84,23 @@ public final class CompletionProposalTools {
 	}
 
 	/**
-	 * Like {@link #isSubstringFoundOrderedInString(String, String)}, but for
-	 * non-contiguous matches (or single characters) the first character of
-	 * {@code subString} must be at the start of a word of {@code string}: at its
-	 * start, at or after a character that is not a letter or a digit, or at an
-	 * upper case letter. Contiguous substrings of length 2 or more match anywhere
-	 * (for example, "ln" is found in "println"), while scattered mid-word
-	 * subsequences do not (for example, "user" is not found in "pub(super)").
-	 * Examples: "na" and "user" are not found in "pub(crate)" and "pub(super)",
-	 * "ln" is found in "println", "cr" is found in "pub(crate)", "b" is found in
-	 * "AB", ".b" is found in "a.b".
+	 * Like {@link #isSubstringFoundOrderedInString(String, String)}, but the first
+	 * character of {@code subString} must be at the start of a word of
+	 * {@code string}: at its start, at or after a character that is not a letter or
+	 * a digit, or at an upper case letter. Only in the first identifier of
+	 * {@code string} (letters, digits and '_'), {@code subString} can also be a
+	 * contiguous part of 2 or more characters at any position. Examples: "ln" is
+	 * found in "println", "ong" in "my_long_name", "cr" in "pub(crate)", "b" in "AB"
+	 * and ".b" in "a.b"; "na" and "at" are not found in "pub(crate)", "user" and
+	 * "er" are not found in "pub(super)". Without this rule, a struct field "attr"
+	 * matches "pub(crate)", and Enter inserts "pub(crate)".
 	 */
 	static boolean isFoundFromWordStart(String subString, String string) {
 		if (subString.isEmpty()) {
 			return true;
 		}
-		if (subString.length() >= 2 && string.toLowerCase().contains(subString.toLowerCase())) {
+		if (subString.length() >= 2
+				&& firstIdentifier(string).toLowerCase().contains(subString.toLowerCase())) {
 			return true;
 		}
 		final char first = Character.toLowerCase(subString.charAt(0));
@@ -112,6 +113,15 @@ public final class CompletionProposalTools {
 			}
 		}
 		return false;
+	}
+
+	private static String firstIdentifier(String string) {
+		int end = 0;
+		while (end < string.length()
+				&& (Character.isLetterOrDigit(string.charAt(end)) || string.charAt(end) == '_')) {
+			end++;
+		}
+		return string.substring(0, end);
 	}
 
 	private static boolean isWordStart(String string, int i) {

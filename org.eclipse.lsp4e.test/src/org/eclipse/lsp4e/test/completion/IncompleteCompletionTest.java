@@ -814,6 +814,45 @@ public class IncompleteCompletionTest extends AbstractCompletionTest {
 	}
 
 	/**
+	 * A contiguous substring matches mid-word only in the first identifier of the
+	 * filter text: "at" matches "matches", but not "crate" in "pub(crate)".
+	 */
+	@Test
+	public void testFilterMatchesMidWordOnlyInFirstIdentifier(MockLanguageServerFactory factory)
+			throws CoreException {
+		final var replacedRange = new Range(new Position(0, 0), new Position(0, 2));
+		final var items = List.of(createCompletionItem("matches", CompletionItemKind.Function, replacedRange),
+				createCompletionItem("pub(crate)", CompletionItemKind.Keyword, replacedRange));
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(new CompletionList(true, items));
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "at"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("matches"), displayStrings(proposals));
+	}
+
+	/**
+	 * "er" matches "user", but not "super" in "pub(super)".
+	 */
+	@Test
+	public void testFilterDoesNotMatchMidWordAfterParenthesis(MockLanguageServerFactory factory)
+			throws CoreException {
+		final var replacedRange = new Range(new Position(0, 0), new Position(0, 2));
+		final var items = List.of(createCompletionItem("user", CompletionItemKind.Field, replacedRange),
+				createCompletionItem("pub(super)", CompletionItemKind.Keyword, replacedRange));
+		factory.withConfiguration((idx, server) -> {
+			server.setCompletionList(new CompletionList(true, items));
+		});
+
+		ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "er"));
+
+		ICompletionProposal[] proposals = contentAssistProcessor.computeCompletionProposals(viewer, 2);
+		assertEquals(List.of("user"), displayStrings(proposals));
+	}
+
+	/**
 	 * The same rules apply to an item that gets its text edit from the edit range
 	 * in the item defaults of the list.
 	 */
