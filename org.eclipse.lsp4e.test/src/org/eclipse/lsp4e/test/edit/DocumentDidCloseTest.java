@@ -29,6 +29,7 @@ import org.eclipse.lsp4e.test.utils.TestUtils;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServerFactory;
 import org.eclipse.lsp4e.ui.UI;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
+import org.eclipse.lsp4j.DidOpenTextDocumentParams;
 import org.eclipse.ui.IEditorPart;
 import org.eclipse.ui.ide.IDE;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,12 @@ public class DocumentDidCloseTest extends AbstractTestWithProject {
 
 	@Test
 	public void testClose(MockLanguageServerFactory factory) throws Exception {
+		final var didOpen = new CompletableFuture<DidOpenTextDocumentParams>();
+		final var didCloseExpectation = new CompletableFuture<DidCloseTextDocumentParams>();
+		factory.withConfiguration((idx, server) -> {
+			server.setDidOpenCallback(didOpen);
+			server.setDidCloseCallback(didCloseExpectation);
+		});
 		IFile testFile = TestUtils.createUniqueTestFile(project, "");
 		IEditorPart editor = TestUtils.openEditor(testFile);
 
@@ -45,30 +52,33 @@ public class DocumentDidCloseTest extends AbstractTestWithProject {
 		IDocument document = LSPEclipseUtils.getDocument(testFile);
 		assertNotNull(document);
 		LanguageServers.forDocument(document).anyMatching();
-
-		final var didCloseExpectation = new CompletableFuture<DidCloseTextDocumentParams>();
-		factory.getServer().setDidCloseCallback(didCloseExpectation);
+		// closing the editor before didOpen was sent would send no didClose
+		TestUtils.waitForAndAssertCondition(5_000, didOpen::isDone);
 
 		TestUtils.closeEditor(editor, false);
-		DidCloseTextDocumentParams lastChange = didCloseExpectation.get(1000, TimeUnit.MILLISECONDS);
+		DidCloseTextDocumentParams lastChange = didCloseExpectation.get(5, TimeUnit.SECONDS);
 		assertNotNull(lastChange.getTextDocument());
 		assertEquals(LSPEclipseUtils.toUri(testFile).toString(), lastChange.getTextDocument().getUri());
 	}
 
 	@Test
 	public void testCloseExternalFile(@TempDir Path tempDir, MockLanguageServerFactory factory) throws Exception {
+		final var didOpen = new CompletableFuture<DidOpenTextDocumentParams>();
+		final var didCloseExpectation = new CompletableFuture<DidCloseTextDocumentParams>();
+		factory.withConfiguration((idx, server) -> {
+			server.setDidOpenCallback(didOpen);
+			server.setDidCloseCallback(didCloseExpectation);
+		});
 		Path testFile = Files.createFile(tempDir.resolve("testCloseExternalFile.lspt"));
 		IEditorPart editor = IDE.openEditorOnFileStore(UI.getActivePage(), EFS.getStore(testFile.toUri()));
 
 		// Force LS to initialize and open file
 		LanguageServers.forDocument(LSPEclipseUtils.getDocument(editor.getEditorInput())).anyMatching();
-
-		final var didCloseExpectation = new CompletableFuture<DidCloseTextDocumentParams>();
-		factory.getServer().setDidCloseCallback(didCloseExpectation);
+		TestUtils.waitForAndAssertCondition(5_000, didOpen::isDone);
 
 		TestUtils.closeEditor(editor, false);
 
-		DidCloseTextDocumentParams lastChange = didCloseExpectation.get(1000, TimeUnit.MILLISECONDS);
+		DidCloseTextDocumentParams lastChange = didCloseExpectation.get(5, TimeUnit.SECONDS);
 		assertNotNull(lastChange.getTextDocument());
 		assertEquals(LSPEclipseUtils.toUri(testFile.toFile()).toString(), lastChange.getTextDocument().getUri());
 	}
