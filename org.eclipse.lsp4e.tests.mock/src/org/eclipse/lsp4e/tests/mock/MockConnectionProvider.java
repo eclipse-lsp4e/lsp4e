@@ -86,7 +86,8 @@ public class MockConnectionProvider implements StreamConnectionProvider {
 		Launcher<LanguageClient> launcher = LSPLauncher.createServerLauncher(server, serverInputStream,
 				serverOutputStream, testRunner, Function.identity());
 		clientInputStream = Channels.newInputStream(serverOutputToClientInput.source());
-		clientOutputStream = Channels.newOutputStream(clientOutputToServerInput.sink());
+		clientOutputStream = owner.clientOutputGate
+				.wrap(Channels.newOutputStream(clientOutputToServerInput.sink()));
 		listener = launcher.startListening();
 		server.setRemoteProxy(launcher.getRemoteProxy());
 

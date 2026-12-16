@@ -24,6 +24,7 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.UncheckedIOException;
 import java.net.URI;
@@ -87,6 +88,7 @@ import org.eclipse.jface.text.IDocument;
 import org.eclipse.lsp4e.LanguageServersRegistry.LanguageServerDefinition;
 import org.eclipse.lsp4e.client.DefaultLanguageClient;
 import org.eclipse.lsp4e.internal.ArrayUtil;
+import org.eclipse.lsp4e.internal.AsyncOutputStream;
 import org.eclipse.lsp4e.internal.CancellationUtil;
 import org.eclipse.lsp4e.internal.DynamicRegistrationManager;
 import org.eclipse.lsp4e.internal.FileBufferListenerAdapter;
@@ -222,6 +224,7 @@ public class LanguageServerWrapper {
 		@Nullable StreamConnectionProvider lspStreamProvider;
 		@Nullable LanguageServer languageServer;
 		@Nullable PrintWriter traceWriter;
+		@Nullable AsyncOutputStream outputStream;
 
 		synchronized void close() {
 			if (languageServer != null) {
@@ -244,6 +247,18 @@ public class LanguageServerWrapper {
 
 			if (languageServer != null) {
 				languageServer.exit();
+			}
+
+			final var stream = outputStream;
+			if (stream != null) {
+				// exit is only queued: let it be written before the server is stopped, but do not wait long for a
+				// server that does not read its input
+				try {
+					stream.awaitWritten(1, TimeUnit.SECONDS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+				stream.close();
 			}
 
 			if (lspStreamProvider != null) {
@@ -299,6 +314,8 @@ public class LanguageServerWrapper {
 	private final ExecutorService listener;
 	private final ExecutorService cleaner;
 	private final ExecutorService errorProcessor;
+	/** The name of the thread writing to the server, see {@link AsyncOutputStream}. */
+	private final String writerThreadName;
 
 	private LanguageServerContext context = new LanguageServerContext();
 
@@ -354,6 +371,7 @@ public class LanguageServerWrapper {
 		this.connectedDocuments = new HashMap<>();
 		String projectName = (project != null && !serverDefinition.isSingleton) ? ("@" + project.getName()) : "";  //$NON-NLS-1$//$NON-NLS-2$
 		final var formatPrefix = "LS-" + serverDefinition.id + projectName; //$NON-NLS-1$
+		this.writerThreadName = formatPrefix + "#writer"; //$NON-NLS-1$
 		final var dispatcherThreadNameFormat = formatPrefix + "#dispatcher"; //$NON-NLS-1$
 		this.dispatcher = Executors
 				.newSingleThreadExecutor(new ThreadFactoryBuilder().setNameFormat(dispatcherThreadNameFormat).build());
@@ -534,11 +552,19 @@ public class LanguageServerWrapper {
 						workingContext.traceWriter = new PrintWriter(new LoggingWriter(serverDefinition.id));
 					}
 
+					// writes do not wait for the server to read them, see AsyncOutputStream
+					final OutputStream providerOutputStream = lspStreamProvider.getOutputStream();
+					if (providerOutputStream == null) {
+						throw new IllegalStateException("The connection to the language server " //$NON-NLS-1$
+								+ serverDefinition.label + " has no output stream"); //$NON-NLS-1$
+					}
+					final var outputStream = workingContext.outputStream = new AsyncOutputStream(
+							providerOutputStream, writerThreadName);
 					Launcher<LanguageServer> launcher = serverDefinition.createLauncherBuilder() //
 							.setLocalService(languageClient)//
 							.setRemoteInterface(serverDefinition.getServerInterface())//
 							.setInput(lspStreamProvider.getInputStream())//
-							.setOutput(lspStreamProvider.getOutputStream())//
+							.setOutput(outputStream)//
 							.setExecutorService(listener)//
 							.wrapMessages(wrapper)//
 							.traceMessages(workingContext.traceWriter)

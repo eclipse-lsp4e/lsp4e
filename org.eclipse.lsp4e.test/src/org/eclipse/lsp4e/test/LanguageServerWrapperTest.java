@@ -16,6 +16,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -27,18 +28,33 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 
+import org.eclipse.core.filebuffers.FileBuffers;
+import org.eclipse.core.filebuffers.ITextFileBufferManager;
+import org.eclipse.core.filebuffers.LocationKind;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.jdt.annotation.NonNull;
+import org.eclipse.jface.text.IDocument;
+import org.eclipse.lsp4e.LSPEclipseUtils;
 import org.eclipse.lsp4e.LanguageServerState;
 import org.eclipse.lsp4e.LanguageServerStateListener;
 import org.eclipse.lsp4e.LanguageServerWrapper;
 import org.eclipse.lsp4e.LanguageServiceAccessor;
+import org.eclipse.lsp4e.operations.diagnostics.LSPDiagnosticsToMarkers;
 import org.eclipse.lsp4e.test.utils.AbstractTestWithProject;
 import org.eclipse.lsp4e.test.utils.TestUtils;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServer;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServerFactory;
+import org.eclipse.lsp4e.tests.mock.OutputGate;
+import org.eclipse.lsp4j.ConfigurationItem;
+import org.eclipse.lsp4j.ConfigurationParams;
+import org.eclipse.lsp4j.Diagnostic;
+import org.eclipse.lsp4j.DidOpenTextDocumentParams;
+import org.eclipse.lsp4j.Position;
+import org.eclipse.lsp4j.PublishDiagnosticsParams;
+import org.eclipse.lsp4j.Range;
 import org.eclipse.ui.IEditorPart;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -148,6 +164,61 @@ public class LanguageServerWrapperTest extends AbstractTestWithProject {
 		wrapperOf(TestUtils.createFile(project, "shouldUseExtension.lspt", ""));
 		waitForAndAssertCondition(5_000,
 				() -> assertEquals(List.of("STOPPED->STARTING", "STARTING->RUNNING"), transitions));
+	}
+
+	/**
+	 * A server that does not read its input, as it waits for the client to read its own output, must not keep the
+	 * client from reading that output (eclipse-lsp4e/lsp4e#1686).
+	 */
+	@Test
+	public void testOutputOfTheServerIsReadWhileTheServerDoesNotReadItsInput(MockLanguageServerFactory factory)
+			throws Exception {
+		final IFile openedFile = TestUtils.createFile(project, "opened.lspt", "");
+		final IFile connectedFile = TestUtils.createFile(project, "connected.lspt", "");
+		final ITextFileBufferManager bufferManager = FileBuffers.getTextFileBufferManager();
+		bufferManager.connect(openedFile.getFullPath(), LocationKind.IFILE, null);
+		bufferManager.connect(connectedFile.getFullPath(), LocationKind.IFILE, null);
+		final OutputGate gate = factory.clientOutputGate;
+		final var firstDidOpen = new CompletableFuture<DidOpenTextDocumentParams>();
+		factory.withConfiguration((idx, server) -> server.setDidOpenCallback(firstDidOpen));
+		try {
+			final LanguageServerWrapper wrapper = wrapperOf(openedFile);
+			assertNotNull(wrapper.connectDocument(documentOf(openedFile)).get(5, TimeUnit.SECONDS));
+			// connected once didOpen is sent, which the server reads later
+			firstDidOpen.get(5, TimeUnit.SECONDS);
+			final MockLanguageServer server = factory.getServer();
+			final var didOpen = new CompletableFuture<DidOpenTextDocumentParams>();
+			server.setDidOpenCallback(didOpen);
+
+			gate.close();
+			// the answer of the client cannot be written while the server does not read
+			final CompletableFuture<List<Object>> configuration = server.getRemoteProxy()
+					.configuration(new ConfigurationParams(List.of(new ConfigurationItem())));
+			assertTrue(gate.awaitBlockedWrite(5, TimeUnit.SECONDS));
+			// what the server sends then is read all the same
+			server.getRemoteProxy().publishDiagnostics(new PublishDiagnosticsParams(openedFile.getLocationURI().toString(),
+					List.of(new Diagnostic(new Range(new Position(0, 0), new Position(0, 0)), "read"))));
+			waitForAndAssertCondition(5_000, () -> openedFile
+					.findMarkers(LSPDiagnosticsToMarkers.LS_DIAGNOSTIC_MARKER_TYPE, true, IResource.DEPTH_ZERO).length == 1);
+			// and a document is connected without waiting for the server to read its didOpen
+			assertNotNull(wrapper.connectDocument(documentOf(connectedFile)).get(5, TimeUnit.SECONDS));
+			assertFalse(didOpen.isDone());
+
+			gate.open();
+			assertEquals(LSPEclipseUtils.toUri(connectedFile).toString(),
+					didOpen.get(5, TimeUnit.SECONDS).getTextDocument().getUri());
+			configuration.get(5, TimeUnit.SECONDS);
+		} finally {
+			gate.open();
+			bufferManager.disconnect(connectedFile.getFullPath(), LocationKind.IFILE, null);
+			bufferManager.disconnect(openedFile.getFullPath(), LocationKind.IFILE, null);
+		}
+	}
+
+	private static IDocument documentOf(IFile file) {
+		final IDocument document = LSPEclipseUtils.getDocument(file);
+		assertNotNull(document);
+		return document;
 	}
 
 	private void addStateListener(LanguageServerStateListener listener) {
