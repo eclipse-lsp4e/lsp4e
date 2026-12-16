@@ -220,11 +220,17 @@ public class LanguageServerWrapper {
 	private class LanguageServerContext {
 		final AtomicBoolean cancelled = new AtomicBoolean(false);
 
-		@Nullable Future<?> launcherFuture;
+		volatile @Nullable Future<?> launcherFuture;
 		@Nullable StreamConnectionProvider lspStreamProvider;
 		@Nullable LanguageServer languageServer;
 		@Nullable PrintWriter traceWriter;
 		@Nullable AsyncOutputStream outputStream;
+
+		/** Whether this connection is still listening to the server, without the lock of the wrapper. */
+		boolean isListening() {
+			final var future = launcherFuture;
+			return future != null && !future.isDone();
+		}
 
 		synchronized void close() {
 			if (languageServer != null) {
@@ -540,7 +546,10 @@ public class LanguageServerWrapper {
 							consumer.consume(message);
 							final var lspStreamProvider = workingContext.lspStreamProvider;
 							final var languageServer = workingContext.languageServer;
-							if (lspStreamProvider != null && isActive() && languageServer != null) {
+							// not isActive(): its lock would be taken while sending, e.g. under the lock of the
+							// connected documents in connect(), while stop() takes the lock of the registrations
+							// under it, and capability queries the lock of the connected documents under that one
+							if (lspStreamProvider != null && workingContext.isListening() && languageServer != null) {
 								lspStreamProvider.handleMessage(message, languageServer, rootURI);
 							}
 						};
