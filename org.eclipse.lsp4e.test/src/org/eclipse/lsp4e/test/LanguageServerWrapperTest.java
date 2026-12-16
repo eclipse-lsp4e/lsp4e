@@ -156,6 +156,21 @@ public class LanguageServerWrapperTest extends AbstractTestWithProject {
 	}
 
 	@Test
+	public void testStopOfATerminatedServerDoesNotWaitForTheAnswerToShutdown(MockLanguageServerFactory factory)
+			throws Exception {
+		final LanguageServerWrapper wrapper = wrapperOf(TestUtils.createFile(project, "shouldUseExtension.lspt", ""));
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.RUNNING);
+		// the server terminates without being stopped
+		factory.getServer().exit();
+		waitForAndAssertCondition(5_000, () -> wrapper.getState() == LanguageServerState.FAILED);
+
+		wrapper.stop();
+
+		// waiting for the answer to shutdown would take its timeout of 5 seconds
+		waitForAndAssertCondition(2_000, () -> wrapper.getState() == LanguageServerState.STOPPED);
+	}
+
+	@Test
 	public void testAFailingStateListenerDoesNotKeepOthersFromBeingNotified() throws Exception {
 		addStateListener((wrapper, oldState, newState) -> {
 			throw new IllegalStateException("failing listener");
