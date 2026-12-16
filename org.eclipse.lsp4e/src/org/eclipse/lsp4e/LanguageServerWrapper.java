@@ -233,8 +233,10 @@ public class LanguageServerWrapper {
 		}
 
 		synchronized void close() {
-			if (languageServer != null) {
-				CompletableFuture<Object> shutdown = languageServer.shutdown();
+			final var server = languageServer;
+			// once the connection stopped listening, as after a crash, nothing could read the answer to shutdown
+			if (server != null && isListening()) {
+				CompletableFuture<Object> shutdown = server.shutdown();
 				try {
 					shutdown.get(5, TimeUnit.SECONDS);
 				} catch (InterruptedException ex) {
