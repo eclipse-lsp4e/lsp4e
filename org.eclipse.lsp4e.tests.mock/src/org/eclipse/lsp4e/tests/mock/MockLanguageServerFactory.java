@@ -68,6 +68,12 @@ public class MockLanguageServerFactory {
 	public final Map<String, String> requestMethods = new ConcurrentHashMap<>();
 
 	/**
+	 * Holds back what the client writes to the servers launched from now on while it is closed, like servers that
+	 * do not read their input.
+	 */
+	public final OutputGate clientOutputGate = new OutputGate();
+
+	/**
 	 * Returns how many requests of the given method were cancelled.
 	 */
 	public long cancelledRequests(String method) {
