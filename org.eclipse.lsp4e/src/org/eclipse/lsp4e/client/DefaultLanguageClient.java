@@ -39,12 +39,14 @@ import org.eclipse.lsp4e.ui.UI;
 import org.eclipse.lsp4j.ApplyWorkspaceEditParams;
 import org.eclipse.lsp4j.ApplyWorkspaceEditResponse;
 import org.eclipse.lsp4j.ConfigurationParams;
+import org.eclipse.lsp4j.DiagnosticRegistrationOptions;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.MessageActionItem;
 import org.eclipse.lsp4j.MessageParams;
 import org.eclipse.lsp4j.ProgressParams;
 import org.eclipse.lsp4j.PublishDiagnosticsParams;
 import org.eclipse.lsp4j.RegistrationParams;
+import org.eclipse.lsp4j.ServerCapabilities;
 import org.eclipse.lsp4j.ShowDocumentParams;
 import org.eclipse.lsp4j.ShowDocumentResult;
 import org.eclipse.lsp4j.ShowMessageRequestParams;
@@ -203,6 +205,11 @@ public class DefaultLanguageClient implements LanguageClient {
 
 	@Override
 	public CompletableFuture<@Nullable Void> refreshDiagnostics() {
+		final ServerCapabilities caps = wrapper.getServerCapabilities();
+		final DiagnosticRegistrationOptions provider = caps == null ? null : caps.getDiagnosticProvider();
+		if (provider == null || !provider.isWorkspaceDiagnostics()) {
+			return CompletableFuture.completedFuture(null);
+		}
 		WorkspaceDiagnosticParams params = new WorkspaceDiagnosticParams();
 		return this.server.getWorkspaceService().diagnostic(params).thenAccept(reports ->
 			reports.getItems().forEach(report -> {
