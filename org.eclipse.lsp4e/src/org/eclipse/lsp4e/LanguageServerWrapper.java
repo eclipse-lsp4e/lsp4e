@@ -1706,6 +1706,9 @@ public class LanguageServerWrapper {
 
 		private final Map<IProject, ProjectLocation> knownLocations = new ConcurrentHashMap<>();
 
+		// relocations are handled in order, so that a quick sequence of them reaches the server as it happened
+		private CompletableFuture<@Nullable Void> pendingRelocations = CompletableFuture.completedFuture(null);
+
 		void install() {
 			knownLocations.clear();
 			for (final IProject project : ResourcesPlugin.getWorkspace().getRoot().getProjects()) {
@@ -1720,25 +1723,27 @@ public class LanguageServerWrapper {
 			if (rootDelta == null) {
 				return;
 			}
-			final var relocated = new HashMap<IProject, WorkspaceFolder>();
+			final var relocated = new HashMap<IProject, Relocation>();
 			for (final IResourceDelta delta : rootDelta.getAffectedChildren()) {
 				if (delta.getResource() instanceof IProject project) {
-					final WorkspaceFolder oldFolder = updateLocation(project);
-					if (oldFolder != null) {
-						relocated.put(project, oldFolder);
+					final Relocation relocation = updateLocation(project);
+					if (relocation != null) {
+						relocated.put(project, relocation);
 					}
 				}
 			}
 			if (!relocated.isEmpty()) {
-				CompletableFuture.runAsync(() -> projectsRelocated(relocated)).exceptionally(ex -> {
-					LanguageServerPlugin.logError(ex);
-					return null;
-				});
+				synchronized (this) {
+					pendingRelocations = pendingRelocations.thenRunAsync(() -> projectsRelocated(relocated)).exceptionally(ex -> {
+						LanguageServerPlugin.logError(ex);
+						return null;
+					});
+				}
 			}
 		}
 
-		/** @return the previous workspace folder of the project if its location changed, {@code null} otherwise */
-		private @Nullable WorkspaceFolder updateLocation(final IProject project) {
+		/** @return the old and new workspace folder of the project if its location changed, {@code null} otherwise */
+		private @Nullable Relocation updateLocation(final IProject project) {
 			final URI uri = project.getLocationURI();
 			if (uri == null) {
 				knownLocations.remove(project);
@@ -1748,12 +1753,16 @@ public class LanguageServerWrapper {
 			if (known != null && known.uri().equals(uri)) {
 				return null;
 			}
-			knownLocations.put(project, new ProjectLocation(uri, LSPEclipseUtils.toWorkspaceFolder(project)));
-			return known != null ? known.folder() : null;
+			final WorkspaceFolder folder = LSPEclipseUtils.toWorkspaceFolder(project);
+			knownLocations.put(project, new ProjectLocation(uri, folder));
+			return known != null ? new Relocation(known.folder(), folder) : null;
 		}
 	}
 
-	private void projectsRelocated(final Map<IProject, WorkspaceFolder> oldFolders) {
+	private record Relocation(WorkspaceFolder oldFolder, WorkspaceFolder newFolder) {
+	}
+
+	private void projectsRelocated(final Map<IProject, Relocation> relocations) {
 		final LanguageServer currentServer = context.languageServer;
 		if (currentServer == null || !isActive()) {
 			return;
@@ -1761,20 +1770,30 @@ public class LanguageServerWrapper {
 		if (supportsWorkspaceFolderCapability()) {
 			final var relevantFolders = getRelevantWorkspaceFolders();
 			final var event = new WorkspaceFoldersChangeEvent();
-			oldFolders.forEach((project, oldFolder) -> {
-				event.getRemoved().add(oldFolder);
-				final WorkspaceFolder newFolder = LSPEclipseUtils.toWorkspaceFolder(project);
-				if (project.isAccessible() && relevantFolders.contains(newFolder)) {
-					event.getAdded().add(newFolder);
+			relocations.forEach((project, relocation) -> {
+				// closed or excluded projects were not announced, so there is nothing to replace
+				if (project.isAccessible() && relevantFolders.contains(LSPEclipseUtils.toWorkspaceFolder(project))) {
+					if (isValidFolder(relocation.oldFolder())) {
+						event.getRemoved().add(relocation.oldFolder());
+					}
+					if (isValidFolder(relocation.newFolder())) {
+						event.getAdded().add(relocation.newFolder());
+					}
 				}
 			});
-			currentServer.getWorkspaceService().didChangeWorkspaceFolders(new DidChangeWorkspaceFoldersParams(event));
-		} else if (initialProject != null && oldFolders.containsKey(initialProject)) {
+			if (!event.getAdded().isEmpty() || !event.getRemoved().isEmpty()) {
+				currentServer.getWorkspaceService().didChangeWorkspaceFolders(new DidChangeWorkspaceFoldersParams(event));
+			}
+		} else if (initialProject != null && relocations.containsKey(initialProject)) {
 			// the root URI can only be changed by initializing the server again
 			restart();
 			return;
 		}
-		reconnectRelocatedDocuments(oldFolders.keySet());
+		reconnectRelocatedDocuments(relocations.keySet());
+	}
+
+	private static boolean isValidFolder(final WorkspaceFolder folder) {
+		return folder.getUri() != null && !folder.getUri().isEmpty();
 	}
 
 	/** Closes the connected documents of the given projects under their old URI and opens them under the current one. */

@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.eclipse.core.resources.IFile;
@@ -33,6 +34,7 @@ import org.eclipse.lsp4e.test.utils.AbstractTestWithProject;
 import org.eclipse.lsp4e.test.utils.TestUtils;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServer;
 import org.eclipse.lsp4e.tests.mock.MockLanguageServerFactory;
+import org.eclipse.lsp4j.DidChangeWorkspaceFoldersParams;
 import org.eclipse.lsp4j.DidCloseTextDocumentParams;
 import org.eclipse.lsp4j.DidOpenTextDocumentParams;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,9 @@ public class ProjectRelocationTest extends AbstractTestWithProject {
 
 	@TempDir
 	Path newLocation;
+
+	@TempDir
+	Path otherLocation;
 
 	@Test
 	public void testOpenDocumentIsReconnected(MockLanguageServerFactory factory) throws Exception {
@@ -94,6 +99,36 @@ public class ProjectRelocationTest extends AbstractTestWithProject {
 		waitForAndAssertCondition(5_000, () -> wrapper.isConnectedTo(newUri) && !wrapper.isConnectedTo(oldUri));
 	}
 
+	@Test
+	public void testBackToBackRelocationsAreAnnouncedInOrder(MockLanguageServerFactory factory) throws Exception {
+		factory.withCapabilities(MockLanguageServer::multiRootCapabilities);
+		final IFile file = TestUtils.createFile(project, "test.lspt", "content");
+		TestUtils.openTextViewer(file);
+		final LanguageServerWrapper wrapper = connectedWrapper(file);
+		final String firstFolder = LSPEclipseUtils.toWorkspaceFolder(project).getUri();
+		final MockLanguageServer server = factory.getServer();
+
+		relocateProject(file);
+		final String secondFolder = LSPEclipseUtils.toWorkspaceFolder(project).getUri();
+		copyProjectContent(file, otherLocation);
+		relocateTo(otherLocation.toUri());
+		final String thirdFolder = LSPEclipseUtils.toWorkspaceFolder(project).getUri();
+
+		waitForAndAssertCondition(5_000, () -> relocationEvents(server).size() == 2);
+		final var events = relocationEvents(server);
+		assertEquals(firstFolder, events.get(0).getEvent().getRemoved().get(0).getUri());
+		assertEquals(secondFolder, events.get(0).getEvent().getAdded().get(0).getUri());
+		assertEquals(secondFolder, events.get(1).getEvent().getRemoved().get(0).getUri());
+		assertEquals(thirdFolder, events.get(1).getEvent().getAdded().get(0).getUri());
+		final URI newUri = LSPEclipseUtils.toUri(file);
+		waitForAndAssertCondition(5_000, () -> wrapper.isConnectedTo(newUri));
+	}
+
+	private static List<DidChangeWorkspaceFoldersParams> relocationEvents(MockLanguageServer server) {
+		return server.getWorkspaceService().getWorkspaceFoldersEvents().stream()
+				.filter(params -> !params.getEvent().getRemoved().isEmpty()).toList();
+	}
+
 	private static LanguageServerWrapper connectedWrapper(IFile file) {
 		final var wrapper = LanguageServiceAccessor.getLSWrappers(file, capabilities -> true).iterator().next();
 		ConnectDocumentToLanguageServerSetupParticipant.waitForAll();
@@ -104,10 +139,14 @@ public class ProjectRelocationTest extends AbstractTestWithProject {
 
 	/** Points the project to a copy of its content, as switching to another Git worktree does. */
 	private void relocateProject(IFile file) throws Exception {
-		for (final String name : new String[] { IProjectDescription.DESCRIPTION_FILE_NAME, file.getName() }) {
-			Files.copy(project.getLocation().append(name).toPath(), newLocation.resolve(name));
-		}
+		copyProjectContent(file, newLocation);
 		relocateTo(newLocation.toUri());
+	}
+
+	private void copyProjectContent(IFile file, Path target) throws Exception {
+		for (final String name : new String[] { IProjectDescription.DESCRIPTION_FILE_NAME, file.getName() }) {
+			Files.copy(project.getLocation().append(name).toPath(), target.resolve(name));
+		}
 	}
 
 	private void relocateTo(URI location) throws CoreException {
