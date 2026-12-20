@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -149,11 +150,11 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 				continue;
 			if (either.isLeft()) {
 				either.getLeft().stream().filter(Objects::nonNull)
-						.map(loc -> new LSBasedHyperlink(loc, findWord(doc, region), locs.label()))
+						.map(loc -> new LSBasedHyperlink(loc, findWord(doc, region), locs.label(), Optional.of(doc)))
 						.forEach(h -> allLinks.putIfAbsent(h.getLocation(), h));
 			} else {
 				either.getRight().stream().filter(Objects::nonNull).map(
-						locLink -> new LSBasedHyperlink(locLink, getSelectedRegion(doc, region, locLink), locs.label()))
+						locLink -> new LSBasedHyperlink(locLink, getSelectedRegion(doc, region, locLink), locs.label(), Optional.of(doc)))
 						.forEach(h -> allLinks.putIfAbsent(h.getLocation(), h));
 			}
 		}

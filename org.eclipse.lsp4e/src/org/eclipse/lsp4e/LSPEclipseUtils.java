@@ -159,6 +159,7 @@ import org.eclipse.ui.IWorkbenchWindow;
 import org.eclipse.ui.PartInitException;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.browser.IWorkbenchBrowserSupport;
+import org.eclipse.ui.ide.FileStoreEditorInput;
 import org.eclipse.ui.ide.IDE;
 import org.eclipse.ui.intro.config.IIntroURL;
 import org.eclipse.ui.intro.config.IntroURLFactory;
@@ -746,24 +747,48 @@ public final class LSPEclipseUtils {
 		openInEditor(location, castNonNull(UI.getActivePage()));
 	}
 
+	public static void openInEditor(Location location, Optional<IDocument> sourceDocument) {
+		openInEditor(location, castNonNull(UI.getActivePage()), sourceDocument);
+	}
+
 	public static void openInEditor(Location location, IWorkbenchPage page) {
 		open(location.getUri(), page, location.getRange());
 	}
 
+	public static void openInEditor(Location location, IWorkbenchPage page, Optional<IDocument> sourceDocument) {
+		open(location.getUri(), page, location.getRange(), sourceDocument);
+	}
+
 	public static void openInEditor(LocationLink link) {
-		openInEditor(link, castNonNull(UI.getActivePage()));
+		openInEditor(link, Optional.empty());
 	}
 
 	public static void openInEditor(LocationLink link, IWorkbenchPage page) {
-		open(link.getTargetUri(), page, link.getTargetSelectionRange());
+		openInEditor(link, page, Optional.empty());
+	}
+
+	public static void openInEditor(LocationLink link, Optional<IDocument> sourceDocument) {
+		openInEditor(link, castNonNull(UI.getActivePage()), sourceDocument);
+	}
+
+	public static void openInEditor(LocationLink link, IWorkbenchPage page, Optional<IDocument> sourceDocument) {
+		open(link.getTargetUri(), page, link.getTargetSelectionRange(), sourceDocument);
 	}
 
 	public static void open(String uri, @Nullable Range optionalRange) {
-		open(uri, castNonNull(UI.getActivePage()), optionalRange);
+		open(uri, optionalRange, Optional.empty());
+	}
+
+	public static void open(String uri, @Nullable Range optionalRange, Optional<IDocument> sourceDocument) {
+		open(uri, castNonNull(UI.getActivePage()), optionalRange, sourceDocument);
 	}
 
 	public static void open(String uri, IWorkbenchPage page, @Nullable Range optionalRange) {
-		open(uri, page, optionalRange, false);
+		open(uri, page, optionalRange, Optional.empty());
+	}
+
+	public static void open(String uri, IWorkbenchPage page, @Nullable Range optionalRange, Optional<IDocument> sourceDocument) {
+		open(uri, page, optionalRange, false, sourceDocument);
 	}
 
 	public static void open(String uri, @Nullable Range optionalRange, boolean createFile) {
@@ -771,6 +796,10 @@ public final class LSPEclipseUtils {
 	}
 
 	public static void open(String uri, IWorkbenchPage page, @Nullable Range optionalRange, boolean createFile) {
+		open(uri, page, optionalRange, createFile, Optional.empty());
+	}
+
+	public static void open(String uri, IWorkbenchPage page, @Nullable Range optionalRange, boolean createFile, Optional<IDocument> sourceDocument) {
 		if (uri.startsWith(HTTP)) {
 			if (uri.startsWith(INTRO_URL)) {
 				openIntroURL(uri);
@@ -781,7 +810,7 @@ public final class LSPEclipseUtils {
 			if (optionalRange == null){
 				optionalRange = parseRange(uri);
 			}
-			openFileLocationInEditor(uri, page, optionalRange, createFile);
+			openFileLocationInEditor(uri, page, optionalRange, createFile, sourceDocument);
 		}
 	}
 
@@ -864,7 +893,12 @@ public final class LSPEclipseUtils {
 
 	protected static void openFileLocationInEditor(String uri, IWorkbenchPage page, @Nullable Range optionalRange,
 			boolean createFile) {
-		IEditorPart part = openEditor(uri, page, createFile);
+		openFileLocationInEditor(uri, page, optionalRange, createFile, Optional.empty());
+	}
+
+	protected static void openFileLocationInEditor(String uri, IWorkbenchPage page, @Nullable Range optionalRange,
+			boolean createFile, Optional<IDocument> sourceDocument) {
+		IEditorPart part = openEditor(uri, page, createFile, sourceDocument);
 
 		IDocument targetDocument = null;
 		// Update selection (if needed) from the given range
@@ -887,7 +921,7 @@ public final class LSPEclipseUtils {
 		}
 	}
 
-	private static @Nullable IEditorPart openEditor(String uri, @Nullable IWorkbenchPage page, boolean createFile) {
+	private static @Nullable IEditorPart openEditor(String uri, @Nullable IWorkbenchPage page, boolean createFile, Optional<IDocument> sourceDocument) {
 		if (page == null) {
 			return null;
 		}
@@ -938,13 +972,43 @@ public final class LSPEclipseUtils {
 							return null;
 						}
 					}
-					return IDE.openEditorOnFileStore(page, fileStore);
+					return openEditorOnFileStore(page, fileStore, sourceDocument);
 				}
 			} catch (CoreException e) {
 				LanguageServerPlugin.logError(e);
 			}
 		}
 		return null;
+	}
+
+	private static @Nullable IEditorPart openEditorOnFileStore(IWorkbenchPage page, IFileStore fileStore, Optional<IDocument> sourceDocument) {
+		try {
+			if (sourceDocument.isEmpty()) {
+		        return IDE.openEditorOnFileStore(page, fileStore);
+		    }
+		    Set<IEditorReference> editorRefs = findOpenEditorsFor(toUri(sourceDocument.get()));
+		    if (editorRefs.isEmpty()) {
+		        return IDE.openEditorOnFileStore(page, fileStore);
+		    }
+		    String activeEditorId = Optional.ofNullable(page.getActiveEditor()).map(e -> e.getSite()).map(s -> s.getId()).orElse(""); //$NON-NLS-1$
+		    if (activeEditorId.isBlank()) {
+		        return IDE.openEditorOnFileStore(page, fileStore);
+		    }
+		    for (IEditorReference editorRef : editorRefs) {
+		        try {
+		            String editorId = editorRef.getId();
+		            if (editorId.equals(activeEditorId)) {
+		                return page.openEditor(new FileStoreEditorInput(fileStore), editorId);
+		            }
+		        } catch (PartInitException e) {
+		            LanguageServerPlugin.logError(e);
+		        }
+		    }
+		    return IDE.openEditorOnFileStore(page, fileStore);
+		} catch (CoreException e) {
+			LanguageServerPlugin.logError(e);
+			return null;
+		}
 	}
 
 	public static @Nullable IDocument getDocument(@Nullable ITextEditor editor) {
