@@ -236,7 +236,7 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 	 * If no editor is open for the given document, an empty optional is returned.
 	 */
 	private static Optional<String> getEditorId(IDocument document) {
-		return Optional.of(LSPEclipseUtils.findOpenEditorsFor(LSPEclipseUtils.toUri(document))).map(editors -> editors.iterator().next().getId());
+		return LSPEclipseUtils.findOpenEditorsFor(LSPEclipseUtils.toUri(document)).stream().findFirst().map(editor -> editor.getId());
 	}
 
 }
