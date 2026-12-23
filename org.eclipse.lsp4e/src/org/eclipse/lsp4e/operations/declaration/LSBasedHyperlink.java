@@ -23,7 +23,6 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IWorkspaceRoot;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IPath;
-import org.eclipse.jface.text.IDocument;
 import org.eclipse.jface.text.IRegion;
 import org.eclipse.jface.text.hyperlink.IHyperlink;
 import org.eclipse.lsp4e.LSPEclipseUtils;
@@ -40,13 +39,13 @@ public class LSBasedHyperlink implements IHyperlink {
 	private final Either<Location, LocationLink> location;
 	private final IRegion highlightRegion;
 	private final String locationType;
-	private final Optional<IDocument> sourceDocument;
+	private final Optional<String> editorId;
 
-	public LSBasedHyperlink(Either<Location, LocationLink> location, IRegion highlightRegion, String locationType, Optional<IDocument> sourceDocument) {
+	public LSBasedHyperlink(Either<Location, LocationLink> location, IRegion highlightRegion, String locationType, Optional<String> editorId) {
 		this.location = location;
 		this.highlightRegion = highlightRegion;
 		this.locationType = locationType;
-		this.sourceDocument = sourceDocument;
+		this.editorId = editorId;
 	}
 
 	public LSBasedHyperlink(Either<Location, LocationLink> location, IRegion highlightRegion, String locationType) {
@@ -57,16 +56,16 @@ public class LSBasedHyperlink implements IHyperlink {
 		this(location, linkRegion, locationType, Optional.empty());
 	}
 
-	public LSBasedHyperlink(Location location, IRegion linkRegion, String locationType, Optional<IDocument> sourceDocument) {
-		this(Either.forLeft(location), linkRegion, locationType, sourceDocument);
+	public LSBasedHyperlink(Location location, IRegion linkRegion, String locationType, Optional<String> editorId) {
+		this(Either.forLeft(location), linkRegion, locationType, editorId);
 	}
 
 	public LSBasedHyperlink(LocationLink locationLink, IRegion linkRegion, String locationType) {
 		this(locationLink, linkRegion, locationType, Optional.empty());
 	}
 
-	public LSBasedHyperlink(LocationLink locationLink, IRegion linkRegion, String locationType, Optional<IDocument> sourceDocument) {
-		this(Either.forRight(locationLink), linkRegion, locationType, sourceDocument);
+	public LSBasedHyperlink(LocationLink locationLink, IRegion linkRegion, String locationType, Optional<String> editorId) {
+		this(Either.forRight(locationLink), linkRegion, locationType, editorId);
 	}
 
 	@Override
@@ -94,9 +93,9 @@ public class LSBasedHyperlink implements IHyperlink {
 	@Override
 	public void open() {
 		if (location.isLeft()) {
-			LSPEclipseUtils.openInEditor(location.getLeft(), sourceDocument);
+			LSPEclipseUtils.openInEditor(location.getLeft(), editorId);
 		} else {
-			LSPEclipseUtils.openInEditor(location.getRight(), sourceDocument);
+			LSPEclipseUtils.openInEditor(location.getRight(), editorId);
 		}
 	}
 

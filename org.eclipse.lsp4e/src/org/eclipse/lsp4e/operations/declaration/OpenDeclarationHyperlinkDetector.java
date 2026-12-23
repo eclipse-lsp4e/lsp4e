@@ -150,11 +150,11 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 				continue;
 			if (either.isLeft()) {
 				either.getLeft().stream().filter(Objects::nonNull)
-						.map(loc -> new LSBasedHyperlink(loc, findWord(doc, region), locs.label(), Optional.of(doc)))
+						.map(loc -> new LSBasedHyperlink(loc, findWord(doc, region), locs.label(), getEditorId(doc)))
 						.forEach(h -> allLinks.putIfAbsent(h.getLocation(), h));
 			} else {
 				either.getRight().stream().filter(Objects::nonNull).map(
-						locLink -> new LSBasedHyperlink(locLink, getSelectedRegion(doc, region, locLink), locs.label(), Optional.of(doc)))
+						locLink -> new LSBasedHyperlink(locLink, getSelectedRegion(doc, region, locLink), locs.label(), getEditorId(doc)))
 						.forEach(h -> allLinks.putIfAbsent(h.getLocation(), h));
 			}
 		}
@@ -229,6 +229,14 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 		}
 
 		return region;
+	}
+
+	/**
+	 * Returns the first editor id for the given document, if multiple editors are open for the same document, the first one is returned.
+	 * If no editor is open for the given document, an empty optional is returned.
+	 */
+	private static Optional<String> getEditorId(IDocument document) {
+		return Optional.of(LSPEclipseUtils.findOpenEditorsFor(LSPEclipseUtils.toUri(document))).map(editors -> editors.iterator().next().getId());
 	}
 
 }
