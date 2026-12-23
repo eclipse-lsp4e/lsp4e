@@ -993,7 +993,7 @@ public final class LSPEclipseUtils {
 	private static @Nullable IEditorPart openEditorOnFileStore(IWorkbenchPage page, IFileStore fileStore, Optional<String> editorId) {
 	    if (editorId.isPresent()) {
 	        try {
-	            return page.openEditor(new FileStoreEditorInput(fileStore), editorId.get());
+ 	            return page.openEditor(new FileStoreEditorInput(fileStore), editorId.get(), true, IWorkbenchPage.MATCH_INPUT | IWorkbenchPage.MATCH_ID);
 	        } catch (PartInitException e) {
 	            LanguageServerPlugin.logWarning(
 	                    "Failed to open editor '" + editorId.get() + "' for " + fileStore.toURI(), e); //$NON-NLS-1$ //$NON-NLS-2$
