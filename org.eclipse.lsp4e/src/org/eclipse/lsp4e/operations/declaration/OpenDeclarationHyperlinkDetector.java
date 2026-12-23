@@ -38,6 +38,7 @@ import org.eclipse.lsp4e.LanguageServerPlugin;
 import org.eclipse.lsp4e.LanguageServers;
 import org.eclipse.lsp4e.internal.DocumentOffsetAsyncCache;
 import org.eclipse.lsp4e.ui.Messages;
+import org.eclipse.lsp4e.ui.UI;
 import org.eclipse.lsp4j.Location;
 import org.eclipse.lsp4j.LocationLink;
 import org.eclipse.lsp4j.Range;
@@ -71,6 +72,8 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 			LanguageServerPlugin.logError(e);
 			return null;
 		}
+		// Get the editor ID for the current text viewer, if available to open the hyperlink in the same editor type.
+		Optional<String> editorId = Optional.ofNullable(UI.getEditorId(textViewer));
 
 		// Normalize cache key to the start of the word to avoid cache misses when the
 		// mouse moves within the same symbol.
@@ -104,7 +107,7 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 			final CompletableFuture<List<LabeledLocations>> combined = LanguageServers.addAll(
 					LanguageServers.addAll(LanguageServers.addAll(definitions, declarations), typeDefinitions),
 					implementations);
-			return combined.thenApply(locations -> toHyperlinks(document, region, locations));
+			return combined.thenApply(locations -> toHyperlinks(document, region, locations, editorId));
 		});
 
 		try {
@@ -142,7 +145,7 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 	 *            the LSP locations
 	 */
 	private static List<LSBasedHyperlink> toHyperlinks(final IDocument doc, final IRegion region,
-			final List<LabeledLocations> locations) {
+			final List<LabeledLocations> locations, final Optional<String> editorId) {
 		final var allLinks = new LinkedHashMap<Either<Location, LocationLink>, LSBasedHyperlink>();
 		for (final LabeledLocations locs : locations) {
 			final var either = locs.locations();
@@ -150,11 +153,11 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 				continue;
 			if (either.isLeft()) {
 				either.getLeft().stream().filter(Objects::nonNull)
-						.map(loc -> new LSBasedHyperlink(loc, findWord(doc, region), locs.label(), getEditorId(doc)))
+						.map(loc -> new LSBasedHyperlink(loc, findWord(doc, region), locs.label(), editorId))
 						.forEach(h -> allLinks.putIfAbsent(h.getLocation(), h));
 			} else {
 				either.getRight().stream().filter(Objects::nonNull).map(
-						locLink -> new LSBasedHyperlink(locLink, getSelectedRegion(doc, region, locLink), locs.label(), getEditorId(doc)))
+						locLink -> new LSBasedHyperlink(locLink, getSelectedRegion(doc, region, locLink), locs.label(), editorId))
 						.forEach(h -> allLinks.putIfAbsent(h.getLocation(), h));
 			}
 		}
@@ -229,14 +232,6 @@ public class OpenDeclarationHyperlinkDetector extends AbstractHyperlinkDetector 
 		}
 
 		return region;
-	}
-
-	/**
-	 * Returns the first editor id for the given document, if multiple editors are open for the same document, the first one is returned.
-	 * If no editor is open for the given document, an empty optional is returned.
-	 */
-	private static Optional<String> getEditorId(IDocument document) {
-		return LSPEclipseUtils.findOpenEditorsFor(LSPEclipseUtils.toUri(document)).stream().findFirst().map(editor -> editor.getId());
 	}
 
 }
