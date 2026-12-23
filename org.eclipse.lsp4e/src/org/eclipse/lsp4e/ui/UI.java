@@ -29,7 +29,7 @@ import org.eclipse.ui.texteditor.ITextEditor;
  * Common UI utilities
  */
 public final class UI {
-	private static final String EDITOR_ID_KEY = "org.eclipse.lsp4e.editorId"; //$NON-NLS-1$
+	private static final String EDITOR_ID_KEY = "org.eclipse.lsp4e.ui.editorId"; //$NON-NLS-1$
 
 	@Nullable
 	public static IWorkbenchPage getActivePage() {
