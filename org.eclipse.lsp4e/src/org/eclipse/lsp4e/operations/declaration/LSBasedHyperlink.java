@@ -17,6 +17,7 @@ package org.eclipse.lsp4e.operations.declaration;
 import java.net.URI;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Optional;
 
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IWorkspaceRoot;
@@ -38,19 +39,33 @@ public class LSBasedHyperlink implements IHyperlink {
 	private final Either<Location, LocationLink> location;
 	private final IRegion highlightRegion;
 	private final String locationType;
+	private final Optional<String> editorId;
 
-	public LSBasedHyperlink(Either<Location, LocationLink> location, IRegion highlightRegion, String locationType) {
+	public LSBasedHyperlink(Either<Location, LocationLink> location, IRegion highlightRegion, String locationType, Optional<String> editorId) {
 		this.location = location;
 		this.highlightRegion = highlightRegion;
 		this.locationType = locationType;
+		this.editorId = editorId;
+	}
+
+	public LSBasedHyperlink(Either<Location, LocationLink> location, IRegion highlightRegion, String locationType) {
+		this(location, highlightRegion, locationType, Optional.empty());
 	}
 
 	public LSBasedHyperlink(Location location, IRegion linkRegion, String locationType) {
-		this(Either.forLeft(location), linkRegion, locationType);
+		this(location, linkRegion, locationType, Optional.empty());
+	}
+
+	public LSBasedHyperlink(Location location, IRegion linkRegion, String locationType, Optional<String> editorId) {
+		this(Either.forLeft(location), linkRegion, locationType, editorId);
 	}
 
 	public LSBasedHyperlink(LocationLink locationLink, IRegion linkRegion, String locationType) {
-		this(Either.forRight(locationLink), linkRegion, locationType);
+		this(locationLink, linkRegion, locationType, Optional.empty());
+	}
+
+	public LSBasedHyperlink(LocationLink locationLink, IRegion linkRegion, String locationType, Optional<String> editorId) {
+		this(Either.forRight(locationLink), linkRegion, locationType, editorId);
 	}
 
 	@Override
@@ -78,9 +93,9 @@ public class LSBasedHyperlink implements IHyperlink {
 	@Override
 	public void open() {
 		if (location.isLeft()) {
-			LSPEclipseUtils.openInEditor(location.getLeft());
+			LSPEclipseUtils.openInEditor(location.getLeft(), editorId);
 		} else {
-			LSPEclipseUtils.openInEditor(location.getRight());
+			LSPEclipseUtils.openInEditor(location.getRight(), editorId);
 		}
 	}
 

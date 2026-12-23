@@ -29,6 +29,7 @@ import org.eclipse.ui.texteditor.ITextEditor;
  * Common UI utilities
  */
 public final class UI {
+	private static final String EDITOR_ID_KEY = "org.eclipse.lsp4e.ui.editorId"; //$NON-NLS-1$
 
 	@Nullable
 	public static IWorkbenchPage getActivePage() {
@@ -116,6 +117,44 @@ public final class UI {
 		if (page == null)
 			throw new PartInitException("IWorkbenchPage instance not available"); //$NON-NLS-1$
 		return (T) page.showView(viewId);
+	}
+
+	/**
+	 * Sets the editor ID for the given text viewer.
+	 *
+	 * @param viewer   the text viewer
+	 * @param editorId the editor ID
+	 */
+	public static void setEditorId(@Nullable ITextViewer viewer, @Nullable String editorId) {
+	    if (viewer == null) {
+	        return;
+	    }
+	    var textWidget = viewer.getTextWidget();
+	    if (textWidget == null || textWidget.isDisposed()) {
+	        return;
+	    }
+
+	    // Normalize "no editor id" to null so getter can consistently return null.
+	    textWidget.setData(EDITOR_ID_KEY, editorId == null || editorId.isBlank() ? null : editorId);
+	}
+
+	/**
+	 * Returns the editor ID for the given text viewer.
+	 *
+	 * @param viewer the text viewer
+	 * @return the editor ID, or {@code null} if not set
+	 */
+	public static @Nullable String getEditorId(@Nullable ITextViewer viewer) {
+	    if (viewer == null) {
+	        return null;
+	    }
+	    var textWidget = viewer.getTextWidget();
+	    if (textWidget == null || textWidget.isDisposed()) {
+	        return null;
+	    }
+
+	    Object value = textWidget.getData(EDITOR_ID_KEY);
+	    return (value instanceof String id && !id.isBlank()) ? id : null;
 	}
 
 	private UI() {
