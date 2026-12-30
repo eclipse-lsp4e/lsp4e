@@ -14,7 +14,9 @@ package org.eclipse.lsp4e.internal;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -105,7 +107,17 @@ public abstract class AbstractLSPCodeMiningProvider extends AbstractCodeMiningPr
 		}
 		// leave room for inline completion ghost text; cancelling the result cancels the computation
 		final CompletableFuture<List<? extends ICodeMining>> current = computed == null ? null
-				: computed.thenApply(minings -> GhostTextRegistry.filter(document, minings));
+				: computed.handle((minings, error) -> {
+					if (error == null) {
+						return GhostTextRegistry.filter(document, minings);
+					}
+					if (CancellationUtil.isRequestCancelledException(error)) {
+						// JFace logs any other exception as an error
+						throw new CancellationException(error.getMessage());
+					}
+					throw error instanceof CompletionException completionException ? completionException
+							: new CompletionException(error);
+				});
 		if (computed != null && current != null) {
 			current.whenComplete((minings, error) -> {
 				if (current.isCancelled()) {
