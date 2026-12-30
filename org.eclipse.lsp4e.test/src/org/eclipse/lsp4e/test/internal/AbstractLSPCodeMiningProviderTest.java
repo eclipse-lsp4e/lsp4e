@@ -14,7 +14,9 @@ package org.eclipse.lsp4e.test.internal;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -44,7 +46,10 @@ import org.eclipse.lsp4j.Position;
 import org.eclipse.lsp4j.Range;
 import org.eclipse.lsp4j.ServerCapabilities;
 import org.eclipse.lsp4j.TextDocumentIdentifier;
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException;
 import org.eclipse.lsp4j.jsonrpc.messages.Either;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError;
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -54,10 +59,13 @@ import org.junit.jupiter.api.Test;
 class AbstractLSPCodeMiningProviderTest extends AbstractTestWithProject {
 
 	private static final class StubProvider extends AbstractLSPCodeMiningProvider {
+		private CompletableFuture<List<? extends ICodeMining>> computed = new CompletableFuture<>();
+
 		@Override
 		protected @Nullable CompletableFuture<List<? extends ICodeMining>> doProvideCodeMinings(IDocument doc,
 				TextDocumentIdentifier docId) {
-			return new CompletableFuture<>();
+			computed = new CompletableFuture<>();
+			return computed;
 		}
 	}
 
@@ -95,6 +103,38 @@ class AbstractLSPCodeMiningProviderTest extends AbstractTestWithProject {
 		assertNotNull(second);
 		assertFalse(first.isCancelled(), "request for doc1 must remain active when doc2 starts");
 		assertFalse(second.isCancelled(), "request for doc2 must start active");
+	}
+
+	private Throwable failureFor(ResponseErrorCode code) throws Exception {
+		final ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "txt", "content"));
+		final var provider = new StubProvider();
+		final var minings = provider.provideCodeMinings(viewer, new NullProgressMonitor());
+		assertNotNull(minings);
+		provider.computed.completeExceptionally(new ResponseErrorException(new ResponseError(code, "failed", null)));
+		return assertThrows(CompletionException.class, minings::join).getCause();
+	}
+
+	@Test
+	void reportsRequestCancelledByServerAsCancellation() throws Exception {
+		assertInstanceOf(CancellationException.class, failureFor(ResponseErrorCode.RequestCancelled));
+		assertInstanceOf(CancellationException.class, failureFor(ResponseErrorCode.ServerCancelled));
+	}
+
+	@Test
+	void passesOnOtherErrors() throws Exception {
+		assertInstanceOf(ResponseErrorException.class, failureFor(ResponseErrorCode.InternalError));
+	}
+
+	@Test
+	void cancellingTheResultCancelsTheComputation() throws Exception {
+		final ITextViewer viewer = TestUtils.openTextViewer(TestUtils.createUniqueTestFile(project, "txt", "content"));
+		final var provider = new StubProvider();
+		final var minings = provider.provideCodeMinings(viewer, new NullProgressMonitor());
+		assertNotNull(minings);
+
+		minings.cancel(true);
+
+		assertTrue(provider.computed.isCancelled());
 	}
 
 	private static final int TIMEOUT = 5_000;
